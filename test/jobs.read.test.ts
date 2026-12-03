@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import api from "../api/index.js";
-import { resetJobConfig, saveReport, type JobConfig } from "../api/_lib/jobs.js";
-import { resetListSettings, resetListStore } from "../api/_lib/lists.js";
+import { createJob, resetJobConfig, saveReport, type JobConfig } from "../api/_lib/jobs.js";
+import { getListStore, resetListSettings, resetListStore } from "../api/_lib/lists.js";
 import { setRedisForTest } from "../api/_lib/redis.js";
 import { baseReport } from "../api/_lib/report.js";
 import { resetRuntime } from "../api/_lib/runtime.js";
@@ -220,4 +220,74 @@ test("1,000-URL create/reject, /v1/config, light poll, paginated results, chunke
   assert.ok(Buffer.byteLength(h.text, "utf8") < 50_000);
   assert.ok(!h.text.includes("fc-test-key"));
   assert.ok(!h.text.includes("AIza-test-key"));
+});
+
+test("GET /v1/jobs lists the newest registered batches and skips expired ones", async (t) => {
+  const saved = { ...process.env };
+  const db = new FakeRedis();
+  setRedisForTest(db.asRedis());
+
+  process.env.UPSTASH_REDIS_REST_URL = "https://fake.upstash.io";
+  process.env.UPSTASH_REDIS_REST_TOKEN = "fake-token";
+  process.env.QSTASH_TOKEN = "qstash-tok";
+  process.env.QSTASH_CURRENT_SIGNING_KEY = "sig_cur";
+  process.env.QSTASH_NEXT_SIGNING_KEY = "sig_next";
+  process.env.SITESCOUT_PUBLIC_ORIGIN = "https://sitescout.test";
+  delete process.env.SITESCOUT_LIST_KEY;
+  resetJobConfig();
+  resetRuntime();
+  resetListSettings();
+  resetListStore();
+
+  t.after(() => {
+    process.env = saved;
+    setRedisForTest(null);
+    resetJobConfig();
+    resetRuntime();
+    resetListSettings();
+    resetListStore();
+  });
+
+  const older = await createJob(["https://older.example"], false, TEST_CONFIG);
+  const newer = await createJob(["https://newer.example"], false, TEST_CONFIG);
+  const store = getListStore();
+  await store.registerJob({
+    id: older.id,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    total: older.total,
+    firstUrl: older.firstUrl,
+  });
+  await store.registerJob({
+    id: newer.id,
+    createdAt: "2026-01-02T00:00:00.000Z",
+    total: newer.total,
+    firstUrl: newer.firstUrl,
+  });
+  // The registry outlives the batch TTL; a missing batch must not be listed.
+  await store.registerJob({
+    id: "expired-batch-id",
+    createdAt: "2020-01-01T00:00:00.000Z",
+    total: 1,
+    firstUrl: "https://gone.example",
+  });
+
+  const listed = await call("/v1/jobs");
+  assert.equal(listed.status, 200);
+  const jobs = listed.data?.jobs as Array<Record<string, unknown>>;
+  assert.deepEqual(
+    jobs.map((job) => job.id),
+    [newer.id, older.id],
+  );
+  assert.equal(jobs[0]?.status, "queued");
+  assert.equal(jobs[0]?.total, 1);
+  assert.equal(jobs[0]?.done, 0);
+  assert.equal(jobs[1]?.firstUrl, "https://older.example");
+  assert.ok(!listed.text.includes("gone.example"));
+
+  const limited = await call("/v1/jobs?limit=1");
+  assert.equal(limited.status, 200);
+  assert.equal((limited.data?.jobs as unknown[]).length, 1);
+
+  const bad = await call("/v1/jobs?limit=0");
+  assert.equal(bad.status, 400);
 });

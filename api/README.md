@@ -133,6 +133,29 @@ missing configuration.
 
 No auth. Public batch form limits (`maxUrls`, `dailyUrlBudget`, `engine`, `chunkConcurrency`, `ttlDays`) for the UI.
 
+### `GET /v1/jobs`
+
+No auth. The newest batches, newest first, for the shared rail on the home page.
+`?limit=1-50` (default 12). Each entry carries live progress; batches that have
+expired are skipped even when the registry still remembers them.
+
+```json
+{
+  "ok": true,
+  "jobs": [
+    {
+      "id": "Rw5c_3o4j3geFU741_nl0A",
+      "createdAt": "2026-11-15T09:47:02.186Z",
+      "firstUrl": "https://arngren.net",
+      "total": 650,
+      "done": 129,
+      "failed": 2,
+      "status": "running"
+    }
+  ]
+}
+```
+
 ### `GET /v1/jobs/:id`
 
 No auth. Lightweight batch status, counts, verdict totals, pause/wait state and

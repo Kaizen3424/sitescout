@@ -9,7 +9,6 @@ const DEFAULT_MAX_URLS = 1000;
 const PAGE_SIZE = 50;
 const POLL_MS = 10_000;
 const PAUSED_POLL_MS = 60_000;
-const RECENT_KEY = "sitescout.recent.v1";
 const RECENT_LIMIT = 12;
 const LIST_KEY_STORAGE = "sitescout.listkey.v1";
 
@@ -392,44 +391,30 @@ function showFormError(message) {
   showBox("form-error", message);
 }
 
-/* ---------------------------------------------------------------- storage */
+/* ------------------------------------------------------------ recent rail */
 
-function loadRecent() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((entry) => entry && typeof entry.id === "string");
-  } catch {
-    return [];
-  }
-}
+let recentJobs = [];
 
-function saveRecent(list) {
-  try {
-    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_LIMIT)));
-  } catch {
-    // Ignore storage errors in private browsing.
-  }
-}
-
+/** Keeps the shared rail in sync while its own batch page polls. */
 function rememberJob(job) {
-  const list = loadRecent().filter((entry) => entry.id !== job.id);
-  list.unshift({
+  if (!job || typeof job.id !== "string") return;
+  const entry = {
     id: job.id,
     createdAt: job.createdAt,
     total: job.total,
     done: job.done,
+    failed: job.failed ?? 0,
     status: job.status,
     firstUrl: job.firstUrl ?? "",
-  });
-  list.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
-  saveRecent(list);
-  renderRecent();
+  };
+  recentJobs = [entry, ...recentJobs.filter((item) => item.id !== entry.id)]
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+    .slice(0, RECENT_LIMIT);
+  if (document.body.dataset.view === "home") renderRecent();
 }
 
 function renderRecent() {
-  const list = loadRecent();
-  $("clear-recent").hidden = list.length === 0;
+  const list = recentJobs;
   $("recent-empty").hidden = list.length > 0;
   const ul = $("recent-list");
   clear(ul);
@@ -468,47 +453,16 @@ function renderRecent() {
   }
 }
 
+/** The rail belongs to every visitor, so it always comes from the server. */
 async function refreshRecentJobs() {
-  const list = loadRecent();
-  const active = list
-    .filter(
-      (entry) =>
-        entry.status === "queued" ||
-        entry.status === "running" ||
-        entry.status === "waiting" ||
-        entry.status === "paused",
-    )
-    .slice(0, 5);
-  if (active.length === 0) return;
-
-  let changed = false;
-  const updated = [...list];
-  await Promise.all(
-    active.map(async (entry) => {
-      try {
-        const res = await api(`/v1/jobs/${encodeURIComponent(entry.id)}`);
-        if (!res.ok || !res.data?.job) return;
-        const j = res.data.job;
-        const idx = updated.findIndex((item) => item.id === entry.id);
-        if (idx >= 0) {
-          updated[idx] = {
-            id: j.id,
-            createdAt: j.createdAt,
-            total: j.total,
-            done: j.done,
-            status: j.status,
-            firstUrl: j.firstUrl ?? updated[idx].firstUrl ?? "",
-          };
-          changed = true;
-        }
-      } catch {
-        // Ignore transient offline errors.
-      }
-    }),
-  );
-  if (changed && document.body.dataset.view === "home") {
-    saveRecent(updated);
-    renderRecent();
+  try {
+    const res = await api(`/v1/jobs?limit=${RECENT_LIMIT}`);
+    if (res.ok && Array.isArray(res.data?.jobs)) {
+      recentJobs = res.data.jobs.filter((entry) => entry && typeof entry.id === "string");
+      if (document.body.dataset.view === "home") renderRecent();
+    }
+  } catch {
+    // Keep the last list on screen when the network hiccups.
   }
 }
 
@@ -3792,37 +3746,6 @@ composerPanel.addEventListener("drop", (event) => {
   if (file) loadFile(file);
 });
 
-$("clear-recent").addEventListener("click", () => {
-  saveRecent([]);
-  function syncDossierGeometry() {
-  const view = document.body.dataset.view;
-  const activeStrip =
-    view === "job" ? $("control-strip") : view === "list" ? $("list-toolbar") : null;
-  if (activeStrip && !activeStrip.hidden) {
-    document.documentElement.style.setProperty(
-      "--strip-h",
-      `${Math.ceil(activeStrip.getBoundingClientRect().height)}px`,
-    );
-  } else {
-    document.documentElement.style.setProperty("--strip-h", "0px");
-  }
-  const pane = view === "job" ? $("job-dossier") : view === "list" ? $("list-dossier") : null;
-  if (pane && !pane.hidden && window.matchMedia("(min-width: 1080px)").matches) {
-    const topPx = Math.max(80, Math.round(pane.getBoundingClientRect().top));
-    document.documentElement.style.setProperty("--dossier-top", `${topPx}px`);
-  }
-}
-
-const stripTargets = [$("control-strip"), $("list-toolbar")].filter(Boolean);
-if (typeof ResizeObserver === "function" && stripTargets.length > 0) {
-  const observer = new ResizeObserver(syncDossierGeometry);
-  for (const target of stripTargets) observer.observe(target);
-}
-window.addEventListener("scroll", syncDossierGeometry, { passive: true });
-window.addEventListener("resize", syncDossierGeometry, { passive: true });
-
-renderRecent();
-});
 $("retry").addEventListener("click", retryJob);
 $("job-pause").addEventListener("click", pauseCurrentJob);
 $("job-resume").addEventListener("click", resumeCurrentJob);
@@ -3997,7 +3920,10 @@ window.addEventListener("popstate", () => {
 });
 
 document.addEventListener("visibilitychange", () => {
-  if (!state.jobId) return;
+  if (!state.jobId) {
+    if (!document.hidden && document.body.dataset.view === "home") refreshRecentJobs();
+    return;
+  }
   if (document.hidden) {
     stopPolling();
     stopCountdownLoop();

@@ -465,6 +465,55 @@ async function handleConfig(): Promise<Response> {
   }
 }
 
+const RECENT_JOBS_DEFAULT = 12;
+const RECENT_JOBS_MAX = 50;
+
+type RecentJob = Pick<
+  JobView,
+  "id" | "createdAt" | "firstUrl" | "total" | "done" | "failed" | "status"
+>;
+
+/**
+ * `GET /v1/jobs` — the newest batches, for the shared rail on the home page.
+ *
+ * `POST /v1/jobs` records every batch in the list store's `ss:list:jobs`
+ * registry, so this reads that registry and adds live counters for the first
+ * page. Expired batches are skipped. Public, like the batch pages themselves.
+ */
+async function handleRecentJobs(request: Request): Promise<Response> {
+  try {
+    const config = loadJobConfig();
+    const rawLimit = new URL(request.url).searchParams.get("limit");
+    const limit = rawLimit === null ? RECENT_JOBS_DEFAULT : Number(rawLimit);
+    if (!Number.isFinite(limit) || limit < 1) {
+      return failure("'limit' must be a positive integer.", 400);
+    }
+    if (!hasRedis()) return json({ ok: true, jobs: [] });
+
+    const records = await getListStore().readJobs();
+    const newest = records.slice(0, Math.min(RECENT_JOBS_MAX, Math.trunc(limit)));
+    const views = await Promise.all(newest.map((record) => readJob(record.id, config)));
+
+    const jobs: RecentJob[] = [];
+    for (let index = 0; index < newest.length; index += 1) {
+      const view = views[index];
+      if (!view) continue; // The registry outlives the batch; skip expired ones.
+      jobs.push({
+        id: view.id,
+        createdAt: view.createdAt,
+        firstUrl: view.firstUrl,
+        total: view.total,
+        done: view.done,
+        failed: view.failed,
+        status: view.status,
+      });
+    }
+    return json({ ok: true, jobs });
+  } catch (err) {
+    return serverError(err);
+  }
+}
+
 async function handleCreateJob(request: Request): Promise<Response> {
   let runtime: Runtime;
   try {
@@ -1549,6 +1598,7 @@ export default {
         endpoints: {
           "GET /v1/config": "Public limits and model settings.",
           "POST /v1/analyze": "Analyse 1-5 websites now. Bearer token required.",
+          "GET /v1/jobs": "The newest batches (?limit=1-50) with live progress.",
           "POST /v1/jobs": "Queue 1-1,000 websites and collect the reports later.",
           "GET /v1/jobs/:id": "Light progress and counters for one batch.",
           "GET /v1/jobs/:id/results": "Paginated compact summaries (?offset&limit&verdict).",
@@ -1583,10 +1633,11 @@ export default {
     }
 
     if (pathname === "/v1/jobs") {
-      if (method !== "POST") {
-        return failure("Use POST /v1/jobs to create a batch.", 405, { allow: "POST" });
-      }
-      return handleCreateJob(request);
+      if (method === "GET" || method === "HEAD") return handleRecentJobs(request);
+      if (method === "POST") return handleCreateJob(request);
+      return failure("Use GET /v1/jobs to list batches or POST /v1/jobs to create one.", 405, {
+        allow: "GET, POST",
+      });
     }
 
     if (pathname === "/v1/jobs/run") {
