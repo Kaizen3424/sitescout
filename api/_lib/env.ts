@@ -1,8 +1,8 @@
 /** Settings: everything configurable through environment variables. */
 import { ConfigError } from "./errors.js";
 
-export const API_VERSION = "1.1.0";
-export const USER_AGENT = "sitescout-api/1.0";
+export const API_VERSION = "2.0.0";
+export const USER_AGENT = "sitescout-api/2.0";
 
 export type ImageResolution = "low" | "medium" | "high" | "ultra_high";
 
@@ -33,6 +33,12 @@ export interface Settings {
   geminiTokensPerMinute: number;
   /** Requests per minute that all Gemini keys may make together. */
   geminiRequestsPerMinute: number;
+  /** Explicit global override from SITESCOUT_GEMINI_TOKENS_PER_MINUTE, or null to scale with projects. */
+  geminiTokensPerMinuteExplicit: number | null;
+  /** Explicit global override from SITESCOUT_GEMINI_REQUESTS_PER_MINUTE, or null to scale with projects. */
+  geminiRequestsPerMinuteExplicit: number | null;
+  /** Optional comma-separated project map in GEMINI_API_KEYS order (e.g. "0,0,1,2"). */
+  geminiProjectsRaw: string;
   /** Input tokens per minute for a single key (one Cloud project). */
   geminiTokensPerKey: number;
   /** Requests per minute for a single key. */
@@ -75,6 +81,26 @@ function readResolution(): ImageResolution {
   return raw === "low" || raw === "medium" || raw === "high" || raw === "ultra_high" ? raw : "high";
 }
 
+function hasEnv(name: string): boolean {
+  const raw = process.env[name];
+  return raw !== undefined && raw.trim() !== "";
+}
+
+/** Counts distinct configured Gemini projects (defaults to one project per key). */
+function configuredProjectCount(keys: string[], rawProjects: string): number {
+  if (!rawProjects.trim()) return Math.max(1, keys.length);
+  const parts = rawProjects
+    .trim()
+    .split(/[,;\s]+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const labels = new Set<string>();
+  keys.forEach((_key, index) => {
+    labels.add(parts[index] ?? `key_${index}`);
+  });
+  return Math.max(1, labels.size);
+}
+
 export function loadSettings(): Settings {
   const firecrawlKeys = readKeys("FIRECRAWL_API_KEYS", "FIRECRAWL_API_KEY");
   const geminiKeys = readKeys("GEMINI_API_KEYS", "GEMINI_API_KEY", "GOOGLE_API_KEY");
@@ -91,6 +117,17 @@ export function loadSettings(): Settings {
         "under Settings > Environment Variables.",
     );
   }
+
+  const geminiProjectsRaw = envText("SITESCOUT_GEMINI_PROJECTS", "");
+  const geminiTokensPerKey = Math.max(1_000, envNumber("SITESCOUT_GEMINI_TOKENS_PER_KEY", 45_000));
+  const geminiRequestsPerKey = Math.max(1, envNumber("SITESCOUT_GEMINI_REQUESTS_PER_KEY", 180));
+  const projects = configuredProjectCount(geminiKeys, geminiProjectsRaw);
+  const geminiTokensPerMinuteExplicit = hasEnv("SITESCOUT_GEMINI_TOKENS_PER_MINUTE")
+    ? Math.max(1_000, envNumber("SITESCOUT_GEMINI_TOKENS_PER_MINUTE", projects * geminiTokensPerKey))
+    : null;
+  const geminiRequestsPerMinuteExplicit = hasEnv("SITESCOUT_GEMINI_REQUESTS_PER_MINUTE")
+    ? Math.max(1, envNumber("SITESCOUT_GEMINI_REQUESTS_PER_MINUTE", projects * geminiRequestsPerKey))
+    : null;
 
   return {
     firecrawlKeys,
@@ -125,13 +162,15 @@ export function loadSettings(): Settings {
     // will save us.
     maxKeyAttempts: Math.max(1, Math.min(envNumber("SITESCOUT_MAX_KEY_ATTEMPTS", 3), 14)),
     // The free tier of the decision model allows 50,000 input tokens and 200
-    // requests per minute per Cloud project. These stay a little below that,
-    // and the shared budget is what keeps a batch inside the limit even when
-    // every key happens to belong to the same project.
-    geminiTokensPerMinute: Math.max(1_000, envNumber("SITESCOUT_GEMINI_TOKENS_PER_MINUTE", 45_000)),
-    geminiRequestsPerMinute: Math.max(1, envNumber("SITESCOUT_GEMINI_REQUESTS_PER_MINUTE", 180)),
-    geminiTokensPerKey: Math.max(1_000, envNumber("SITESCOUT_GEMINI_TOKENS_PER_KEY", 45_000)),
-    geminiRequestsPerKey: Math.max(1, envNumber("SITESCOUT_GEMINI_REQUESTS_PER_KEY", 180)),
+    // requests per minute per Cloud project. Global budget defaults to
+    // projects * per-project budget unless overridden explicitly.
+    geminiTokensPerMinute: geminiTokensPerMinuteExplicit ?? projects * geminiTokensPerKey,
+    geminiRequestsPerMinute: geminiRequestsPerMinuteExplicit ?? projects * geminiRequestsPerKey,
+    geminiTokensPerMinuteExplicit,
+    geminiRequestsPerMinuteExplicit,
+    geminiProjectsRaw,
+    geminiTokensPerKey,
+    geminiRequestsPerKey,
     quotaRetryBaseMs: Math.max(15_000, envNumber("SITESCOUT_QUOTA_RETRY_BASE_MS", 120_000)),
     quotaMaxAttempts: Math.max(1, Math.min(envNumber("SITESCOUT_QUOTA_MAX_ATTEMPTS", 5), 12)),
   };

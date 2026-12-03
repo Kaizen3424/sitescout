@@ -1,4 +1,5 @@
 /** Module-level singletons so key cooldowns survive between warm invocations. */
+import { FirecrawlCredits } from "./credits.js";
 import { loadSettings, type Settings } from "./env.js";
 import { KeyPool } from "./keys.js";
 import { MemoryQuotaBook, QuotaGuard, RedisQuotaBook, type QuotaLimits } from "./quota.js";
@@ -9,6 +10,7 @@ export interface Runtime {
   firecrawl: KeyPool;
   gemini: KeyPool;
   quota: QuotaGuard;
+  credits: FirecrawlCredits;
 }
 
 let runtime: Runtime | null = null;
@@ -29,11 +31,18 @@ export function quotaLimits(settings: Settings): QuotaLimits {
  */
 export function loadQuotaGuard(settings: Settings): QuotaGuard {
   const limits = quotaLimits(settings);
+  const guardOpts = {
+    keys: settings.geminiKeys,
+    explicitProjectsRaw: settings.geminiProjectsRaw,
+    tokensTotalExplicit: settings.geminiTokensPerMinuteExplicit,
+    requestsTotalExplicit: settings.geminiRequestsPerMinuteExplicit,
+    scaleGlobalByProjects: true,
+  };
   if (!hasRedis()) {
     console.warn("quota: no Redis configured, using in-memory budgets for this instance only");
-    return new QuotaGuard(new MemoryQuotaBook(limits));
+    return new QuotaGuard(new MemoryQuotaBook(limits), guardOpts);
   }
-  return new QuotaGuard(new RedisQuotaBook(getRedis(), limits));
+  return new QuotaGuard(new RedisQuotaBook(getRedis(), limits), guardOpts);
 }
 
 export function getRuntime(): Runtime {
@@ -44,6 +53,7 @@ export function getRuntime(): Runtime {
     firecrawl: new KeyPool(settings.firecrawlKeys, "Firecrawl"),
     gemini: new KeyPool(settings.geminiKeys, "Gemini"),
     quota: loadQuotaGuard(settings),
+    credits: new FirecrawlCredits({ keys: settings.firecrawlKeys }),
   };
   return runtime;
 }

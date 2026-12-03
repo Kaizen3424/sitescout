@@ -30,8 +30,9 @@ export function redisCredentials(): { url: string; token: string } {
   return { url, token };
 }
 
-/** True when Redis is configured; lets optional features fall back cleanly. */
+/** True when Redis is configured (or an override client is installed); lets optional features fall back cleanly. */
 export function hasRedis(): boolean {
+  if (client) return true;
   const url = env("UPSTASH_REDIS_REST_URL") || env("KV_REST_API_URL");
   const token = env("UPSTASH_REDIS_REST_TOKEN") || env("KV_REST_API_TOKEN");
   return Boolean(url && token);
@@ -48,6 +49,11 @@ export function getRedis(): Redis {
 
 export function resetRedis(): void {
   client = null;
+}
+
+/** Test-only helper to inject an in-memory fake Redis client. */
+export function setRedisForTest(override: Redis | null): void {
+  client = override;
 }
 
 /**

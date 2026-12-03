@@ -31,6 +31,26 @@ export class NetworkError extends SiteScoutError {}
 /** Every configured key is rejected or out of credits: retrying is pointless. */
 export class FatalApiError extends SiteScoutError {}
 
+/** All Firecrawl API keys/teams are out of credits (402). */
+export class FirecrawlCreditsError extends SiteScoutError {
+  readonly resumeAtMs: number | null;
+
+  constructor(message: string, resumeAtMs: number | null = null) {
+    super(message);
+    this.resumeAtMs = resumeAtMs;
+  }
+}
+
+/** All Firecrawl API keys are temporarily rate-limited (429). */
+export class FirecrawlRateLimitError extends SiteScoutError {
+  readonly retryAfterMs: number;
+
+  constructor(message: string, retryAfterMs = 60_000) {
+    super(message);
+    this.retryAfterMs = Math.max(1_000, Math.round(retryAfterMs));
+  }
+}
+
 /**
  * Every key of a pool is cooling down, so no request was sent at all.
  *

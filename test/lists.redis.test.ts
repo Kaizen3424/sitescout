@@ -12,7 +12,13 @@ import test from "node:test";
 
 import { Redis } from "@upstash/redis";
 
-import { createJob, readJobEntries, saveReport, type JobConfig } from "../api/_lib/jobs.js";
+import {
+  createJob,
+  readJobEntries,
+  readJobResultsRange,
+  saveReport,
+  type JobConfig,
+} from "../api/_lib/jobs.js";
 import {
   ListStore,
   type ListSettings,
@@ -55,16 +61,36 @@ const skip = url && token ? false : "no Upstash Redis credentials available";
 const redis = url && token ? new Redis({ url, token, automaticDeserialization: false }) : null;
 
 const JOB_CONFIG: JobConfig = {
-  maxUrls: 50,
+  engine: "legacy",
+  maxUrls: 1000,
   ttlSeconds: 120,
   origin: "http://127.0.0.1:3000",
   concurrency: 5,
+  chunkConcurrency: 4,
+  chunkDeadlineMs: 240_000,
   jobsPerHourPerIp: 8,
-  dailyUrlBudget: 500,
+  dailyUrlBudget: 0,
   inline: false,
   qstash: { baseUrl: "https://qstash.upstash.io", token: "test-token" },
   signing: { current: "sig_current", next: "sig_next" },
 };
+
+async function dropTestJob(id: string): Promise<void> {
+  if (!redis) return;
+  await redis.del(
+    `ss:job:${id}`,
+    `ss:job:${id}:u`,
+    `ss:job:${id}:q`,
+    `ss:job:${id}:p`,
+    `ss:job:${id}:r`,
+    `ss:job:${id}:s`,
+    `ss:job:${id}:c`,
+    `ss:job:${id}:a`,
+    `ss:job:${id}:w`,
+    `ss:job:${id}:log`,
+  );
+  await redis.zrem("ss:jobs:active", id);
+}
 
 const BASE: ListSettings = {
   key: "",
@@ -163,9 +189,7 @@ test("redis lists: a batch imports, then only the new reports", { skip }, async 
   const first = report({ input_url: "https://a.example", final_url: "https://a.example/" });
   const second = report({ input_url: "https://b.example", final_url: "https://b.example/" });
   const job = await createJob(["https://a.example", "https://b.example"], false, JOB_CONFIG);
-  t.after(async () => {
-    await redis?.del(`ss:job:${job.id}`, `ss:job:${job.id}:r`);
-  });
+  t.after(() => dropTestJob(job.id));
   await saveReport(job.id, 0, first, JOB_CONFIG);
 
   const entries = await readJobEntries(job.id);
@@ -241,9 +265,7 @@ test("redis lists: remove a site, re-add the batch restores it", { skip }, async
   t.after(cleanup);
   const list = await store.createList({ name: "One" });
   const job = await jobWithReports([report()]);
-  t.after(async () => {
-    await redis?.del(`ss:job:${job}`, `ss:job:${job}:r`);
-  });
+  t.after(() => dropTestJob(job));
 
   await store.importJob(list.id, job, await readJobEntries(job), {
     createdAt: new Date().toISOString(),
@@ -396,4 +418,56 @@ test("redis lists: registered batches feed the picker", { skip }, async (t) => {
   const jobs = await store.readJobs();
   assert.equal(jobs.length, 2);
   assert.equal(jobs[0]?.id, "Xy7c_3o4j3geFU741_nl0B", "newest first");
+});
+
+test("redis lists: imports 1,000-report batch in 250-item chunks idempotently", { skip }, async (t) => {
+  const { store, cleanup } = makeStore({ maxSitesPerList: 1200, maxSitesTotal: 2000 });
+  t.after(cleanup);
+  const list = await store.createList({ name: "Large 1000-URL batch" });
+
+  const total = 1000;
+  const urls = Array.from({ length: total }, (_, i) => `https://site-${i}.example`);
+  const job = await createJob(urls, false, JOB_CONFIG);
+  t.after(() => dropTestJob(job.id));
+
+  // Populate ss:job:<id>:r quickly via 5 pipelined HSET batches of 200.
+  for (let start = 0; start < total; start += 200) {
+    const fields: Record<string, string> = {};
+    for (let i = start; i < start + 200; i += 1) {
+      fields[String(i)] = JSON.stringify(
+        report({
+          input_url: urls[i],
+          final_url: `${urls[i]}/`,
+        }),
+      );
+    }
+    await redis!.hset(`ss:job:${job.id}:r`, fields);
+  }
+  await redis!.hset(`ss:job:${job.id}:c`, { done: String(total) });
+
+  // Import in 250-item chunks using readJobResultsRange.
+  let added = 0;
+  for (let offset = 0; offset < total; offset += 250) {
+    const entries = await readJobResultsRange(job.id, offset, 250);
+    assert.equal(entries.length, 250);
+    const res = await store.importJob(list.id, job.id, entries, {
+      createdAt: job.createdAt,
+      total: job.total,
+      firstUrl: job.firstUrl,
+    });
+    added += res.counts.added;
+  }
+  assert.equal(added, 1000);
+
+  // Re-importing the first 250 items must be idempotent (0 newly added).
+  const dupEntries = await readJobResultsRange(job.id, 0, 250);
+  const dupRes = await store.importJob(list.id, job.id, dupEntries, {
+    createdAt: job.createdAt,
+    total: job.total,
+    firstUrl: job.firstUrl,
+  });
+  assert.equal(dupRes.counts.added, 0);
+  assert.equal(dupRes.counts.unchanged, 250);
+
+  assert.equal(await store.siteCount(list.id), 1000);
 });

@@ -6,11 +6,22 @@
  * stops the polling, never the analysis.
  */
 
-const MAX_URLS = 50;
-const POLL_MS = 4000;
+const DEFAULT_MAX_URLS = 1000;
+const PAGE_SIZE = 50;
+const POLL_MS = 10_000;
+const PAUSED_POLL_MS = 60_000;
 const RECENT_KEY = "sitescout.recent.v1";
 const RECENT_LIMIT = 12;
 const LIST_KEY_STORAGE = "sitescout.listkey.v1";
+
+const appConfig = {
+  maxUrls: DEFAULT_MAX_URLS,
+  dailyUrlBudget: 0,
+  model: "gemini-decision-1",
+  engine: "queue",
+  chunkConcurrency: 4,
+  ttlDays: 30,
+};
 
 const VERDICTS = [
   { key: "REACH_OUT", label: "Reach out", tone: "good" },
@@ -24,7 +35,9 @@ const STATUS_LABELS = {
   queued: "Queued",
   running: "Running",
   waiting: "Waiting for quota",
+  paused: "Paused",
   completed: "Completed",
+  cancelled: "Cancelled",
   failed: "Failed",
 };
 
@@ -46,12 +59,23 @@ const state = {
   jobId: null,
   job: null,
   notice: null,
-  open: new Set(),
+  offset: 0,
+  verdict: "",
   query: "",
-  sort: "need-desc",
+  sort: "index-asc",
+  pageItems: [],
+  pageTotal: 0,
+  allSummaries: null,
+  loadingAll: false,
+  lastDoneFetched: -1,
+  openIndices: new Set(),
+  detailCache: new Map(),
+  detailLoading: new Set(),
+  detailErrors: new Map(),
   timer: null,
   inFlight: false,
   failures: 0,
+  countTimer: null,
 };
 
 const listState = {
@@ -199,14 +223,39 @@ function readForm() {
   return { urls, bad: urls.filter((u) => !looksLikeAddress(u)) };
 }
 
+function estimateRuntimeText(count) {
+  if (count <= 0) return "";
+  // Rough guide: ~3s per URL effective throughput in 4-way chunk mode.
+  const minutes = Math.max(1, Math.round((count * 3) / 60));
+  if (minutes < 60) return `~${minutes} min`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m ? `~${h}h ${m}m` : `~${h}h`;
+}
+
 function updateCount() {
   const { urls, bad } = readForm();
+  const limit = appConfig.maxUrls;
   const count = $("url-count");
-  count.textContent = `${urls.length} / ${MAX_URLS}`;
-  count.classList.toggle("over", urls.length > MAX_URLS);
+  count.textContent = `${urls.length.toLocaleString()} / ${limit.toLocaleString()}`;
+  count.classList.toggle("over", urls.length > limit);
+
+  const estimate = $("credit-estimate");
+  const dot = $("estimate-dot");
+  if (urls.length > 0 && urls.length <= limit) {
+    estimate.textContent = `~${urls.length.toLocaleString()} Firecrawl ${
+      urls.length === 1 ? "credit" : "credits"
+    } · ${estimateRuntimeText(urls.length)}`;
+    estimate.hidden = false;
+    dot.hidden = false;
+  } else {
+    estimate.hidden = true;
+    dot.hidden = true;
+  }
+
   const warning = $("url-warning");
-  if (urls.length > MAX_URLS) {
-    warning.textContent = `Remove ${urls.length - MAX_URLS} to stay within ${MAX_URLS}.`;
+  if (urls.length > limit) {
+    warning.textContent = `Remove ${(urls.length - limit).toLocaleString()} to stay within ${limit.toLocaleString()}.`;
   } else if (bad.length > 0) {
     warning.textContent = `Not a web address: ${bad.slice(0, 3).join(", ")}${bad.length > 3 ? "…" : ""}`;
   } else {
@@ -253,6 +302,7 @@ function rememberJob(job) {
     total: job.total,
     done: job.done,
     status: job.status,
+    firstUrl: job.firstUrl ?? "",
   });
   list.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
   saveRecent(list);
@@ -267,6 +317,11 @@ function renderRecent() {
   clear(ul);
   for (const entry of list) {
     const status = STATUS_LABELS[entry.status] ?? entry.status;
+    const label = entry.firstUrl
+      ? entry.total > 1
+        ? `${hostOf(entry.firstUrl)} + ${entry.total - 1}`
+        : hostOf(entry.firstUrl)
+      : `#${entry.id.slice(0, 8)}`;
     const row = el(
       "button",
       {
@@ -277,7 +332,7 @@ function renderRecent() {
       },
       [
         el("span", { class: "chip", "data-tone": entry.status, text: status }),
-        el("span", { class: "mono batch-id", text: `#${entry.id.slice(0, 8)}` }),
+        el("span", { class: "mono batch-id", text: label }),
         el("span", { text: `${entry.total} ${entry.total === 1 ? "site" : "sites"}` }),
         el("span", {
           class: "batch-count",
@@ -286,6 +341,49 @@ function renderRecent() {
       ],
     );
     ul.append(el("li", {}, row));
+  }
+}
+
+async function refreshRecentJobs() {
+  const list = loadRecent();
+  const active = list
+    .filter((entry) =>
+      entry.status === "queued" ||
+      entry.status === "running" ||
+      entry.status === "waiting" ||
+      entry.status === "paused",
+    )
+    .slice(0, 5);
+  if (active.length === 0) return;
+
+  let changed = false;
+  const updated = [...list];
+  await Promise.all(
+    active.map(async (entry) => {
+      try {
+        const res = await api(`/v1/jobs/${encodeURIComponent(entry.id)}`);
+        if (!res.ok || !res.data?.job) return;
+        const j = res.data.job;
+        const idx = updated.findIndex((item) => item.id === entry.id);
+        if (idx >= 0) {
+          updated[idx] = {
+            id: j.id,
+            createdAt: j.createdAt,
+            total: j.total,
+            done: j.done,
+            status: j.status,
+            firstUrl: j.firstUrl ?? updated[idx].firstUrl ?? "",
+          };
+          changed = true;
+        }
+      } catch {
+        // Ignore transient offline errors on home screen.
+      }
+    }),
+  );
+  if (changed && document.body.dataset.view === "home") {
+    saveRecent(updated);
+    renderRecent();
   }
 }
 
@@ -334,9 +432,10 @@ function goHome(push = true) {
   state.jobId = null;
   state.job = null;
   state.notice = null;
-  state.open.clear();
+  state.openIndices.clear();
   setView("home");
   if (push) history.pushState({ view: "home" }, "", "/");
+  refreshRecentJobs();
   $("urls").focus({ preventScroll: true });
 }
 
@@ -346,7 +445,16 @@ function openJob(id, { push = false } = {}) {
   state.jobId = id;
   state.failures = 0;
   if (changed) {
-    state.open.clear();
+    state.openIndices.clear();
+    state.detailCache.clear();
+    state.detailLoading.clear();
+    state.detailErrors.clear();
+    state.allSummaries = null;
+    state.pageItems = [];
+    state.pageTotal = 0;
+    state.lastDoneFetched = -1;
+    state.offset = 0;
+    state.verdict = "";
     state.notice = null;
     resetJobView();
   }
@@ -363,18 +471,29 @@ function resetJobView() {
   $("progress-fill").style.width = "0%";
   $("progress").setAttribute("aria-valuenow", "0");
   $("progress-text").textContent = "";
+  $("job-banner").hidden = true;
+  $("banner-resume").hidden = true;
+  $("job-pause").hidden = true;
+  $("job-resume").hidden = true;
+  $("job-cancel").hidden = true;
   clear($("job-totals"));
   clear($("results"));
+  $("results-wrap").hidden = true;
+  $("results-pager").hidden = true;
   $("toolbar").hidden = true;
+  $("load-all").hidden = true;
   $("job-empty").hidden = true;
   $("job-foot").hidden = true;
   $("job-error").hidden = true;
-  $("download").href = "#";
+  $("download").textContent = "Download JSON";
+  $("download").disabled = false;
   $("job-add-list").hidden = true;
   $("search").value = "";
-  $("sort").value = "need-desc";
+  $("verdict-filter").value = "";
+  $("sort").value = "index-asc";
   state.query = "";
-  state.sort = "need-desc";
+  state.verdict = "";
+  state.sort = "index-asc";
 }
 
 /* ---------------------------------------------------------------- polling */
@@ -419,8 +538,24 @@ async function tick() {
     }
     renderJob(job);
     rememberJob(job);
-    if (job.status === "completed" || job.status === "failed") stopPolling();
-    else scheduleNext();
+
+    if (job.done > 0 && job.done !== state.lastDoneFetched) {
+      if (state.allSummaries === null) {
+        await fetchResultsPage();
+      } else if (job.status === "completed" || job.status === "cancelled") {
+        await loadAllSummaries();
+      }
+      state.lastDoneFetched = job.done;
+    }
+
+    if (job.status === "completed" || job.status === "cancelled" || job.status === "failed") {
+      stopPolling();
+    } else if (job.status === "paused") {
+      if (job.resumeAt) scheduleNext(PAUSED_POLL_MS);
+      else stopPolling();
+    } else {
+      scheduleNext(POLL_MS);
+    }
   } catch {
     if (state.jobId !== id) return;
     state.failures += 1;
@@ -461,29 +596,60 @@ function renderJob(job) {
   chip.textContent = STATUS_LABELS[statusKey] ?? job.status;
   chip.dataset.tone = statusKey;
 
-  const first = job.urls?.[0] ?? "";
+  const first = job.firstUrl || job.urls?.[0] || "";
   $("job-title").textContent =
     job.total === 1 ? hostOf(first) : `${hostOf(first)} and ${job.total - 1} more`;
 
-  const bits = [`${job.total} ${job.total === 1 ? "site" : "sites"}`];
+  const bits = [`${job.total.toLocaleString()} ${job.total === 1 ? "site" : "sites"}`];
   if (job.createdAt) bits.push(formatDate(job.createdAt));
   if (job.ttlDays) bits.push(`kept ${job.ttlDays} days`);
   $("job-sub").textContent = `${bits.join(" · ")} · batch ${job.id}`;
 
+  $("job-pause").hidden = !job.canPause;
+  $("job-resume").hidden = !job.canResume;
+  $("job-cancel").hidden = !job.canCancel;
+
   renderProgress(job);
+  renderBanner(job);
   renderTotals(job);
 
-  $("download").href = `/v1/jobs/${encodeURIComponent(job.id)}/report.json`;
-  // Only a batch with at least one finished report is worth adding.
   $("job-add-list").hidden = !(Number(job.done) > 0);
-
   renderResults(job);
-
   renderJobFoot(job);
+
   document.title =
     job.status === "completed"
       ? `Batch of ${job.total} — SiteScout`
       : `Analysing ${job.done}/${job.total} — SiteScout`;
+}
+
+function renderBanner(job) {
+  const banner = $("job-banner");
+  const text = $("job-banner-text");
+  const resumeBtn = $("banner-resume");
+  resumeBtn.hidden = !job.canResume;
+
+  if (job.status === "paused") {
+    banner.dataset.tone = "paused";
+    const when = job.resumeAt ? countdown(job.resumeAt) : "";
+    text.textContent = job.statusMessage + (when ? ` (in about ${when})` : "");
+    banner.hidden = false;
+    return;
+  }
+  if (job.status === "waiting" || (Number(job.waiting) || 0) > 0) {
+    banner.dataset.tone = "waiting";
+    const when = countdown(job.next_retry_at);
+    text.textContent = job.statusMessage + (when ? ` (in about ${when})` : "");
+    banner.hidden = false;
+    return;
+  }
+  if (state.notice) {
+    banner.dataset.tone = "waiting";
+    text.textContent = state.notice;
+    banner.hidden = false;
+    return;
+  }
+  banner.hidden = true;
 }
 
 function renderProgress(job) {
@@ -496,26 +662,31 @@ function renderProgress(job) {
 
   const text = $("progress-text");
   if (job.status === "completed") {
-    text.textContent = `All ${total} ${total === 1 ? "website" : "websites"} analysed${
+    text.textContent = `All ${total.toLocaleString()} ${total === 1 ? "website" : "websites"} analysed${
       job.elapsed_s ? ` in ${formatDuration(job.elapsed_s)}` : ""
     }.`;
+  } else if (job.status === "cancelled") {
+    text.textContent = `Cancelled with ${done.toLocaleString()} of ${total.toLocaleString()} reports saved.`;
   } else if (job.status === "failed") {
-    text.textContent = `${done} of ${total} analysed before the batch stopped.`;
-  } else if (waiting > 0) {
-    // Gemini is temporarily out of quota. The server retries on its own, so
-    // the page must say so instead of looking stuck.
+    text.textContent = `${done.toLocaleString()} of ${total.toLocaleString()} analysed before the batch stopped.`;
+  } else if (job.status === "paused") {
+    const when = job.resumeAt ? countdown(job.resumeAt) : "";
+    text.textContent = `${done.toLocaleString()} of ${total.toLocaleString()} analysed · paused${
+      when ? ` (resumes in about ${when})` : ""
+    }.`;
+  } else if (waiting > 0 || job.status === "waiting") {
     const when = countdown(job.next_retry_at);
-    const which = `${waiting} ${waiting === 1 ? "website is" : "websites are"} waiting for Gemini quota`;
-    text.textContent = `${done} of ${total} analysed · ${which}${
+    const which = waiting > 0 ? `${waiting} waiting` : "waiting for quota";
+    text.textContent = `${done.toLocaleString()} of ${total.toLocaleString()} analysed · ${which}${
       when ? `, retrying in about ${when}` : ", retrying shortly"
-    }. Nothing is lost if you close this tab.`;
+    }. Safe to close this tab.`;
   } else if (done === 0) {
-    text.textContent = `0 of ${total} analysed · the first report usually arrives within a minute.`;
+    text.textContent = `0 of ${total.toLocaleString()} analysed · the first report usually arrives within a minute. Safe to close this tab.`;
   } else {
     const remaining = total - done;
     const average = job.elapsed_s && done > 0 ? job.elapsed_s / done : 0;
     const eta = average > 0 ? ` · about ${formatDuration(average * remaining)} left` : "";
-    text.textContent = `${done} of ${total} analysed${eta}. You can close this tab.`;
+    text.textContent = `${done.toLocaleString()} of ${total.toLocaleString()} analysed${eta}. Safe to close this tab.`;
   }
 }
 
@@ -554,29 +725,30 @@ function renderJobFoot(job) {
   const note = $("job-foot-note");
   const retry = $("retry");
   const waiting = Number(job.waiting) || 0;
-  const unfinished = job.status !== "completed" && (job.done ?? 0) < (job.total ?? 0);
+  const unfinished =
+    job.status !== "completed" &&
+    job.status !== "cancelled" &&
+    (job.done ?? 0) < (job.total ?? 0);
 
   retry.hidden = !unfinished || !job.canRetry;
   retry.disabled = false;
   retry.textContent = (job.done ?? 0) > 0 ? "Retry missing websites" : "Start analysis";
 
-  if (state.notice) {
-    note.textContent = state.notice;
+  if (job.status === "paused") {
+    note.textContent = job.statusMessage;
     foot.hidden = false;
-  } else if (waiting > 0) {
+  } else if (waiting > 0 || job.status === "waiting") {
     const when = countdown(job.next_retry_at);
     note.textContent =
-      `Gemini's free quota is used up for the moment. ${waiting} ` +
-      `${waiting === 1 ? "website is" : "websites are"} queued to try again${
-        when ? ` in about ${when}` : " shortly"
-      } — automatically, so you can close this tab.`;
+      `Quota cooldown active${when ? ` (about ${when} remaining)` : ""}. ` +
+      "The batch resumes on its own — safe to close this tab.";
     foot.hidden = false;
   } else if (unfinished) {
     note.textContent = job.canRetry
       ? "The batch stopped making progress. Press Retry to queue the missing websites again."
-      : "The batch is queued in the background. Nothing is lost if you close the tab.";
+      : "The batch runs in chunks on the server. Safe to close this tab and return later.";
     foot.hidden = false;
-  } else if (job.status === "completed") {
+  } else if (job.status === "completed" || job.status === "cancelled") {
     note.textContent = `Reports stay available for ${job.ttlDays ?? 30} days on this page and in the JSON download.`;
     foot.hidden = false;
   } else {
@@ -584,15 +756,92 @@ function renderJobFoot(job) {
   }
 }
 
-function matchesQuery(report, query) {
+async function fetchResultsPage() {
+  const id = state.jobId;
+  if (!id) return;
+  const params = new URLSearchParams({
+    offset: String(state.offset),
+    limit: String(PAGE_SIZE),
+  });
+  if (state.verdict) params.set("verdict", state.verdict);
+
+  const result = await api(`/v1/jobs/${encodeURIComponent(id)}/results?${params.toString()}`);
+  if (state.jobId !== id || !result.ok || !result.data) return;
+  state.pageItems = Array.isArray(result.data.results) ? result.data.results : [];
+  state.pageTotal = Number(result.data.total ?? state.pageItems.length) || 0;
+  if (state.job) renderResults(state.job);
+}
+
+async function loadAllSummaries() {
+  const id = state.jobId;
+  if (!id || state.loadingAll) return;
+  state.loadingAll = true;
+  const btn = $("load-all");
+  btn.disabled = true;
+
+  const collected = [];
+  let offset = 0;
+  try {
+    for (;;) {
+      if (state.jobId !== id) return;
+      const params = new URLSearchParams({ offset: String(offset), limit: "100" });
+      if (state.verdict) params.set("verdict", state.verdict);
+      const res = await api(`/v1/jobs/${encodeURIComponent(id)}/results?${params.toString()}`);
+      if (!res.ok || !res.data) break;
+      const chunk = Array.isArray(res.data.results) ? res.data.results : [];
+      collected.push(...chunk);
+      const total = Number(res.data.total ?? collected.length) || collected.length;
+      btn.textContent = `Loading ${collected.length} / ${total}…`;
+      if (res.data.next_offset === null || res.data.next_offset === undefined || chunk.length === 0) {
+        state.pageTotal = total;
+        break;
+      }
+      offset = res.data.next_offset;
+    }
+    if (state.jobId === id) {
+      state.allSummaries = collected;
+      state.offset = 0;
+      if (state.job) renderResults(state.job);
+    }
+  } finally {
+    state.loadingAll = false;
+    btn.disabled = false;
+    btn.textContent = "Load all summaries";
+  }
+}
+
+async function fetchDetail(index) {
+  const id = state.jobId;
+  if (!id) return;
+  if (state.detailCache.has(index) || state.detailLoading.has(index)) return;
+  state.detailLoading.add(index);
+  try {
+    const res = await api(`/v1/jobs/${encodeURIComponent(id)}/results/${index}`);
+    if (state.jobId !== id) return;
+    if (!res.ok || !res.data?.report) {
+      state.detailErrors.set(index, apiErrorMessage(res, "Could not load full report."));
+    } else {
+      state.detailErrors.delete(index);
+      state.detailCache.set(index, res.data.report);
+    }
+  } catch {
+    if (state.jobId === id) state.detailErrors.set(index, "Could not reach the server.");
+  } finally {
+    state.detailLoading.delete(index);
+    if (state.jobId === id && state.job) renderResults(state.job);
+  }
+}
+
+function matchesSummaryQuery(item, query) {
   if (!query) return true;
   const haystack = [
-    report.input_url,
-    report.final_url,
-    report.business?.name,
-    report.business?.title,
-    ...(report.reasons ?? []),
-    ...(report.issues ?? []).map((issue) => issue.label),
+    item.input_url,
+    item.final_url,
+    item.business_name,
+    item.business_title,
+    item.category,
+    item.platform,
+    item.reason,
   ]
     .filter(Boolean)
     .join(" ")
@@ -600,13 +849,16 @@ function matchesQuery(report, query) {
   return haystack.includes(query);
 }
 
-function sortedReports(reports) {
-  const list = [...reports];
+function sortedSummaries(items) {
+  const list = [...items];
   const need = (r) =>
     typeof r.need_score === "number" ? r.need_score : Number.NEGATIVE_INFINITY;
   const quality = (r) =>
     typeof r.design_quality === "number" ? r.design_quality : Number.POSITIVE_INFINITY;
   switch (state.sort) {
+    case "need-desc":
+      list.sort((a, b) => need(b) - need(a) || a.index - b.index);
+      break;
     case "quality-asc":
       list.sort((a, b) => quality(a) - quality(b) || need(b) - need(a));
       break;
@@ -618,50 +870,105 @@ function sortedReports(reports) {
       );
       break;
     default:
-      list.sort((a, b) => need(b) - need(a));
+      list.sort((a, b) => a.index - b.index);
   }
   return list;
 }
 
 function renderResults(job) {
-  const all = Array.isArray(job.results) ? job.results : [];
+  const doneCount = Number(job.done) || 0;
+  const source = state.allSummaries ?? state.pageItems;
   const query = state.query.trim().toLowerCase();
-  const visible = sortedReports(all.filter((report) => matchesQuery(report, query)));
+  const filtered = sortedSummaries(source.filter((item) => matchesSummaryQuery(item, query)));
 
-  const hits = $("results");
-  clear(hits);
-  for (const report of visible) hits.append(resultNode(report));
+  let pageRows = filtered;
+  let totalForPager = state.pageTotal;
+  if (state.allSummaries !== null) {
+    totalForPager = filtered.length;
+    if (state.offset >= totalForPager) state.offset = 0;
+    pageRows = filtered.slice(state.offset, state.offset + PAGE_SIZE);
+  }
 
-  $("toolbar").hidden = all.length === 0;
+  const tbody = $("results");
+  clear(tbody);
+  for (const item of pageRows) {
+    tbody.append(summaryRowNode(item));
+    if (state.openIndices.has(item.index)) {
+      tbody.append(detailRowNode(item));
+    }
+  }
+
+  $("toolbar").hidden = doneCount === 0 && source.length === 0;
+  $("results-wrap").hidden = pageRows.length === 0;
+
+  const loadAllBtn = $("load-all");
+  const canLoadAll =
+    doneCount > PAGE_SIZE &&
+    state.allSummaries === null &&
+    (state.pageTotal > state.pageItems.length || doneCount > PAGE_SIZE);
+  loadAllBtn.hidden = !canLoadAll;
+
+  const pager = $("results-pager");
+  const totalPages = Math.max(1, Math.ceil(totalForPager / PAGE_SIZE));
+  const currentPage = Math.floor(state.offset / PAGE_SIZE) + 1;
+  pager.hidden = totalForPager <= PAGE_SIZE;
+  $("page-info").textContent = `Page ${currentPage} of ${totalPages} (${totalForPager.toLocaleString()} rows)`;
+  $("page-prev").disabled = state.offset <= 0;
+  $("page-next").disabled = state.offset + PAGE_SIZE >= totalForPager;
 
   const empty = $("job-empty");
-  if (all.length === 0) {
+  if (doneCount === 0) {
     empty.textContent =
-      job.status === "completed"
-        ? "The batch finished without any reports. Try starting a new batch."
+      job.status === "completed" || job.status === "cancelled"
+        ? "This batch has no saved reports."
         : "Waiting for the first report. It usually takes 20–60 seconds per website.";
     empty.hidden = false;
-  } else if (visible.length === 0) {
-    empty.textContent = "No results match this filter.";
+  } else if (source.length === 0 && state.verdict) {
+    empty.textContent = "No reports match this verdict filter.";
+    empty.hidden = false;
+  } else if (pageRows.length === 0) {
+    empty.textContent =
+      state.allSummaries === null && state.pageTotal > state.pageItems.length
+        ? "No matches on this page. Click “Load all summaries” to search every row."
+        : "No results match this filter.";
     empty.hidden = false;
   } else {
     empty.hidden = true;
   }
 }
 
-function resultNode(report) {
-  const verdict = verdictMeta(report.verdict);
-  const url = report.final_url || report.input_url || "";
-  const key = url;
-  const hasScore = typeof report.need_score === "number";
-  const visual = report.scores?.visual?.score_0_to_10;
+function summaryRowNode(item) {
+  const verdict = verdictMeta(item.verdict);
+  const url = item.final_url || item.input_url || "";
+  const isOpen = state.openIndices.has(item.index);
+  const hasScore = typeof item.need_score === "number";
   const scoreText = hasScore
-    ? `need ${num(report.need_score)} · ${
-        typeof visual === "number"
-          ? `visual ${num(visual, 1)}/10`
-          : `design ${num(report.design_quality * 10, 1)}/10`
+    ? `need ${num(item.need_score)}${
+        typeof item.visual === "number" ? ` · vis ${num(item.visual, 1)}` : ""
       }`
-    : "not scored";
+    : "—";
+
+  const toggleRow = () => {
+    if (state.openIndices.has(item.index)) {
+      state.openIndices.delete(item.index);
+    } else {
+      state.openIndices.add(item.index);
+      fetchDetail(item.index);
+    }
+    if (state.job) renderResults(state.job);
+  };
+
+  const toggleBtn = el("button", {
+    class: "summary-toggle",
+    type: "button",
+    "aria-expanded": isOpen ? "true" : "false",
+    "aria-label": `${isOpen ? "Hide" : "Inspect"} report for ${url}`,
+    text: isOpen ? "Hide" : "Inspect",
+    onclick: (event) => {
+      event.stopPropagation();
+      toggleRow();
+    },
+  });
 
   const href = siteHref(url);
   const openLink = href
@@ -673,27 +980,46 @@ function resultNode(report) {
         title: "Open website in a new tab",
         "aria-label": `Open ${url} in a new tab`,
         text: "Open ↗",
-        // Without this, clicking the link would also fold/unfold the result.
         onclick: (event) => event.stopPropagation(),
       })
     : null;
 
-  const summary = el("summary", {}, [
-    el("span", { class: "verdict-tag", "data-tone": verdict.tone, text: verdict.label }),
-    el("span", { class: "result-url", text: url, title: url }),
-    el("span", { class: "result-score", text: scoreText }),
-    openLink,
+  const tr = el("tr", { class: `summary-row${isOpen ? " is-open" : ""}` }, [
+    el("td", {}, el("span", { class: "verdict-tag", "data-tone": verdict.tone, text: verdict.label })),
+    el(
+      "td",
+      {},
+      el("div", { class: "summary-site" }, [
+        el("span", { class: "summary-host", text: hostOf(url), title: url }),
+        item.business_name
+          ? el("span", { class: "summary-biz", text: item.business_name })
+          : null,
+      ]),
+    ),
+    el("td", { class: "summary-score", text: scoreText }),
+    el("td", { class: "summary-reason", text: item.reason || "—", title: item.reason || "" }),
+    el("td", {}, el("div", { class: "summary-actions" }, [toggleBtn, openLink])),
   ]);
+  tr.addEventListener("click", toggleRow);
+  return tr;
+}
 
-  const body = el("div", { class: "result-body" }, resultSections(report));
-
-  const details = el("details", { class: "result" }, [summary, body]);
-  details.open = state.open.has(key);
-  details.addEventListener("toggle", () => {
-    if (details.open) state.open.add(key);
-    else state.open.delete(key);
-  });
-  return details;
+function detailRowNode(item) {
+  const report = state.detailCache.get(item.index);
+  const err = state.detailErrors.get(item.index);
+  let bodyContent;
+  if (report) {
+    bodyContent = resultSections(report);
+  } else if (err) {
+    bodyContent = [el("p", { class: "form-error", text: err })];
+  } else {
+    bodyContent = [el("p", { class: "result-note", text: "Loading full report…" })];
+  }
+  return el(
+    "tr",
+    { class: "detail-row" },
+    el("td", { colspan: "5" }, el("div", { class: "result-body" }, bodyContent)),
+  );
 }
 
 function section(title, children) {
@@ -909,10 +1235,11 @@ async function submitBatch(event) {
   event.preventDefault();
   showFormError("");
   const { urls, bad } = readForm();
+  const limit = appConfig.maxUrls;
 
   if (urls.length === 0) return showFormError("Paste at least one website address.");
-  if (urls.length > MAX_URLS) {
-    return showFormError(`At most ${MAX_URLS} websites per batch. Remove ${urls.length - MAX_URLS}.`);
+  if (urls.length > limit) {
+    return showFormError(`At most ${limit.toLocaleString()} websites per batch. Remove ${(urls.length - limit).toLocaleString()}.`);
   }
   if (bad.length > 0) {
     const shown = bad.slice(0, 5).join(", ");
@@ -941,18 +1268,138 @@ async function submitBatch(event) {
       showFormError("The server saved the batch but did not return its link. Try again.");
       return;
     }
-    const notice =
-      result.data.dispatched === false && result.data.warning ? result.data.warning : null;
+    const notice = result.data.warning ?? null;
     $("urls").value = "";
     updateCount();
     openJob(job.id, { push: true });
     // Set after openJob: it clears the notice when switching batches.
     state.notice = notice;
+    if (notice && state.job) renderBanner(state.job);
   } catch {
     showFormError("Could not reach the server. Check your connection and try again.");
   } finally {
     button.disabled = false;
     button.textContent = label;
+  }
+}
+
+async function pauseCurrentJob() {
+  if (!state.jobId) return;
+  const button = $("job-pause");
+  button.disabled = true;
+  try {
+    const res = await api(`/v1/jobs/${encodeURIComponent(state.jobId)}/pause`, {
+      method: "POST",
+      body: "{}",
+    });
+    if (!res.ok) {
+      showJobError(apiErrorMessage(res, "Could not pause this batch."));
+      return;
+    }
+    if (res.data?.job) renderJob(res.data.job);
+  } catch {
+    showJobError("Could not reach the server.");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function resumeCurrentJob() {
+  if (!state.jobId) return;
+  const btns = [$("job-resume"), $("banner-resume")];
+  btns.forEach((b) => {
+    b.disabled = true;
+  });
+  try {
+    const res = await api(`/v1/jobs/${encodeURIComponent(state.jobId)}/resume`, {
+      method: "POST",
+      body: "{}",
+    });
+    if (!res.ok) {
+      showJobError(apiErrorMessage(res, "Could not resume this batch."));
+      return;
+    }
+    state.notice = null;
+    if (res.data?.job) renderJob(res.data.job);
+    scheduleNext(2000);
+  } catch {
+    showJobError("Could not reach the server.");
+  } finally {
+    btns.forEach((b) => {
+      b.disabled = false;
+    });
+  }
+}
+
+function cancelCurrentJob() {
+  if (!state.jobId) return;
+  const jobId = state.jobId;
+  confirmAction({
+    title: "Cancel batch",
+    message: "Stop remaining websites? Reports already finished stay downloadable for 30 days.",
+    label: "Cancel batch",
+    run: async () => {
+      const res = await api(`/v1/jobs/${encodeURIComponent(jobId)}/cancel`, {
+        method: "POST",
+        body: "{}",
+      });
+      if (!res.ok) {
+        modalError(apiErrorMessage(res, "Could not cancel this batch."));
+        return false;
+      }
+      if (state.jobId === jobId && res.data?.job) renderJob(res.data.job);
+      stopPolling();
+    },
+  });
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+async function downloadJobJson() {
+  const id = state.jobId;
+  if (!id) return;
+  const btn = $("download");
+  btn.disabled = true;
+  btn.textContent = "Downloading…";
+  try {
+    const response = await fetch(`/v1/jobs/${encodeURIComponent(id)}/report.json`);
+    if (!response.ok) {
+      showJobError(`Download failed (HTTP ${response.status}).`);
+      btn.textContent = "Download JSON";
+      return;
+    }
+    let blob;
+    if (response.body && typeof response.body.getReader === "function") {
+      const reader = response.body.getReader();
+      const chunks = [];
+      let received = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          received += value.byteLength;
+          btn.textContent = `Downloading… ${formatBytes(received)}`;
+        }
+      }
+      blob = new Blob(chunks, { type: "application/json;charset=utf-8" });
+    } else {
+      blob = await response.blob();
+    }
+    downloadBlob(`sitescout-${id}.json`, blob);
+    btn.textContent = `Downloaded (${formatBytes(blob.size)})`;
+    setTimeout(() => {
+      if ($("download")) $("download").textContent = "Download JSON";
+    }, 2500);
+  } catch {
+    showJobError("Could not download the JSON report.");
+    btn.textContent = "Download JSON";
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -1007,10 +1454,13 @@ function loadFile(file) {
   const reader = new FileReader();
   reader.addEventListener("load", () => {
     const text = String(reader.result ?? "");
-    const rows = text
+    let rows = text
       .split(/\r?\n/)
-      .map((line) => line.split(/[,;\t]/)[0].trim())
+      .map((line) => line.split(/[,;\t]/)[0].replace(/^["']|["']$/g, "").trim())
       .filter(Boolean);
+    if (rows.length > 0 && /^(url|urls|website|websites|domain|domains|site|sites|host)$/i.test(rows[0])) {
+      rows = rows.slice(1);
+    }
     if (rows.length === 0) {
       showFormError("That file has no addresses in it.");
       return;
@@ -2042,6 +2492,8 @@ async function openAddToList({ jobId = state.jobId, listId = null } = {}) {
     newName.value = "";
   });
 
+  const importProgress = el("p", { class: "hint", id: "add-batch-progress", hidden: true });
+
   openModal({
     title: "Add a batch to a list",
     body: [
@@ -2054,6 +2506,7 @@ async function openAddToList({ jobId = state.jobId, listId = null } = {}) {
       el("h3", { class: "section-title", text: "Add to these lists" }),
       choiceHost,
       el("div", { class: "inline-create" }, [newName, create]),
+      importProgress,
     ],
     actions: [
       {
@@ -2077,29 +2530,55 @@ async function openAddToList({ jobId = state.jobId, listId = null } = {}) {
             return false;
           }
 
-          const result = await listApi("/v1/lists/import", {
-            method: "POST",
-            body: JSON.stringify({ jobId: chosen, listIds: targetIds }),
-          });
-          if (!result.ok) {
-            modalError(apiErrorMessage(result, "The batch could not be added."));
-            return false;
+          const totals = new Map(
+            targetIds.map((id) => [id, { added: 0, updated: 0, unchanged: 0, error: null }]),
+          );
+          let offset = 0;
+          let batchInfo = {};
+
+          importProgress.hidden = false;
+          importProgress.textContent = "Importing chunk 1…";
+
+          for (;;) {
+            const result = await listApi("/v1/lists/import", {
+              method: "POST",
+              body: JSON.stringify({ jobId: chosen, listIds: targetIds, offset, limit: 200 }),
+            });
+            if (!result.ok) {
+              importProgress.hidden = true;
+              modalError(apiErrorMessage(result, "The batch could not be added."));
+              return false;
+            }
+            batchInfo = result.data.batch ?? batchInfo;
+            for (const entry of result.data.results ?? []) {
+              const row = totals.get(entry.listId);
+              if (!row) continue;
+              if (entry.ok === false) row.error = entry.error;
+              else {
+                row.added += entry.added ?? 0;
+                row.updated += entry.updated ?? 0;
+                row.unchanged += entry.unchanged ?? 0;
+              }
+            }
+            const nextOffset = result.data.nextOffset;
+            const totalCount = batchInfo.total ?? "?";
+            if (nextOffset === null || nextOffset === undefined) break;
+            offset = nextOffset;
+            importProgress.textContent = `Importing ${Math.min(offset, Number(totalCount) || offset)} / ${totalCount}…`;
           }
 
-          const rows = (result.data.results ?? []).map((entry) => ({
-            name: listName(entry.listId),
-            ok: entry.ok !== false,
+          const rows = [...totals.entries()].map(([id, row]) => ({
+            name: listName(id),
+            ok: !row.error,
             text:
-              entry.ok === false
-                ? entry.error
-                : `${entry.added} added · ${entry.updated} updated · ${entry.unchanged} already there`,
+              row.error ??
+              `${row.added} added · ${row.updated} updated · ${row.unchanged} already there`,
           }));
-          const batch = result.data.batch ?? {};
           modalResults(
             "Batch added",
             rows,
-            batch.ready !== undefined
-              ? `${batch.ready} of ${batch.total} websites in this batch had a report.`
+            batchInfo.ready !== undefined
+              ? `${batchInfo.ready} of ${batchInfo.total} websites in this batch had a report.`
               : null,
           );
           if (listState.list && targetIds.includes(listState.list.id)) {
@@ -2581,25 +3060,75 @@ function confirmAction({ title, message, label, run }) {
 /* ------------------------------------------------------------------ wiring */
 
 $("batch-form").addEventListener("submit", submitBatch);
-$("urls").addEventListener("input", updateCount);
+$("urls").addEventListener("input", () => {
+  if (state.countTimer) clearTimeout(state.countTimer);
+  const len = $("urls").value.length;
+  if (len > 5000) {
+    state.countTimer = setTimeout(updateCount, 120);
+  } else {
+    updateCount();
+  }
+});
 $("file").addEventListener("change", (event) => {
   loadFile(event.target.files?.[0]);
   event.target.value = "";
 });
+
+const composerPanel = $("composer-panel");
+composerPanel.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  composerPanel.classList.add("drop-active");
+});
+composerPanel.addEventListener("dragleave", (event) => {
+  if (!composerPanel.contains(event.relatedTarget)) {
+    composerPanel.classList.remove("drop-active");
+  }
+});
+composerPanel.addEventListener("drop", (event) => {
+  event.preventDefault();
+  composerPanel.classList.remove("drop-active");
+  const file = event.dataTransfer?.files?.[0];
+  if (file) loadFile(file);
+});
+
 $("clear-recent").addEventListener("click", () => {
   saveRecent([]);
   renderRecent();
 });
 $("retry").addEventListener("click", retryJob);
+$("job-pause").addEventListener("click", pauseCurrentJob);
+$("job-resume").addEventListener("click", resumeCurrentJob);
+$("banner-resume").addEventListener("click", resumeCurrentJob);
+$("job-cancel").addEventListener("click", cancelCurrentJob);
 $("copy-link").addEventListener("click", copyLink);
 $("job-add-list").addEventListener("click", () => openAddToList());
 $("new-batch").addEventListener("click", () => goHome(true));
+$("download").addEventListener("click", downloadJobJson);
+$("load-all").addEventListener("click", loadAllSummaries);
+$("page-prev").addEventListener("click", () => {
+  state.offset = Math.max(0, state.offset - PAGE_SIZE);
+  if (state.allSummaries === null) fetchResultsPage();
+  else if (state.job) renderResults(state.job);
+});
+$("page-next").addEventListener("click", () => {
+  state.offset += PAGE_SIZE;
+  if (state.allSummaries === null) fetchResultsPage();
+  else if (state.job) renderResults(state.job);
+});
+$("verdict-filter").addEventListener("change", (event) => {
+  state.verdict = event.target.value;
+  state.offset = 0;
+  state.allSummaries = null;
+  fetchResultsPage();
+});
 $("search").addEventListener("input", (event) => {
   state.query = event.target.value;
+  state.offset = 0;
   if (state.job) renderResults(state.job);
 });
 $("sort").addEventListener("change", (event) => {
   state.sort = event.target.value;
+  state.offset = 0;
   if (state.job) renderResults(state.job);
 });
 
@@ -2699,8 +3228,45 @@ document.addEventListener("visibilitychange", () => {
 
 /* -------------------------------------------------------------------- boot */
 
+async function loadConfig() {
+  try {
+    const res = await api("/v1/config");
+    if (!res.ok || !res.data) return;
+    if (typeof res.data.maxUrls === "number" && res.data.maxUrls > 0) {
+      appConfig.maxUrls = res.data.maxUrls;
+    }
+    if (typeof res.data.dailyUrlBudget === "number") {
+      appConfig.dailyUrlBudget = res.data.dailyUrlBudget;
+    }
+    if (typeof res.data.model === "string" && res.data.model) {
+      appConfig.model = res.data.model;
+    }
+    if (typeof res.data.engine === "string" && res.data.engine) {
+      appConfig.engine = res.data.engine;
+    }
+    if (typeof res.data.chunkConcurrency === "number") {
+      appConfig.chunkConcurrency = res.data.chunkConcurrency;
+    }
+    if (typeof res.data.ttlDays === "number") {
+      appConfig.ttlDays = res.data.ttlDays;
+    }
+    const lede = $("home-lede");
+    if (lede) {
+      lede.textContent =
+        `Paste up to ${appConfig.maxUrls.toLocaleString()} addresses or drop a .txt / .csv file. ` +
+        `Each site gets three readable screenshots and a design verdict. Close the tab whenever ` +
+        `you like — the batch keeps running in the background, and reports stay here for ${appConfig.ttlDays} days.`;
+    }
+    updateCount();
+  } catch {
+    // Keep defaults when offline.
+  }
+}
+
 renderRecent();
 updateCount();
+loadConfig();
+refreshRecentJobs();
 
 const listDeepLink = /^\/l\/([A-Za-z0-9_-]{20,32})\/?$/.exec(location.pathname);
 const deepLink = /^\/j\/([A-Za-z0-9_-]{20,32})\/?$/.exec(location.pathname);

@@ -284,6 +284,12 @@ textarea:disabled {
   opacity: 0.7;
 }
 
+.composer.drop-active textarea {
+  border-color: var(--brick);
+  background: #fdf6ef;
+  box-shadow: 0 0 0 3px rgba(164, 64, 42, 0.18);
+}
+
 .field-foot {
   display: flex;
   align-items: center;
@@ -533,6 +539,16 @@ textarea:disabled {
 
 .chip[data-tone="waiting"]::before {
   animation: pulse 2.8s ease-in-out infinite;
+}
+
+.chip[data-tone="paused"] {
+  background: var(--bad-wash);
+  color: var(--bad);
+}
+
+.chip[data-tone="cancelled"] {
+  background: var(--slate-wash);
+  color: var(--slate);
 }
 
 .chip[data-tone="completed"] {
@@ -990,6 +1006,198 @@ textarea:disabled {
 .result-note {
   color: var(--ink-faint);
   font-size: 0.85rem;
+}
+
+/* ----------------------------------------------------- banners & 1k table */
+
+.job-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  margin-top: 1rem;
+  padding: 0.75rem 0.95rem;
+  border-left: 3px solid var(--warn);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: var(--warn-wash);
+  color: #5e440d;
+  font-size: 0.9rem;
+}
+
+.job-banner[data-tone="paused"] {
+  border-left-color: var(--bad);
+  background: var(--bad-wash);
+  color: #7d2a19;
+}
+
+.job-banner-text {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+
+.results-table-wrap {
+  margin-top: 1rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: #fffdf9;
+  overflow: hidden;
+}
+
+.results-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+
+.results-table th {
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper);
+  text-align: left;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.summary-row > td {
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: middle;
+}
+
+.summary-row:last-child > td {
+  border-bottom: 0;
+}
+
+.summary-row:hover {
+  background: #f7f3ea;
+}
+
+.summary-row.is-open > td {
+  background: #f7f3ea;
+  border-bottom-color: transparent;
+}
+
+.summary-site {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 20rem;
+}
+
+.summary-host {
+  font-family: var(--mono);
+  font-size: 0.84rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary-biz {
+  color: var(--ink-faint);
+  font-size: 0.78rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary-score {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.summary-reason {
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  max-width: 22rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+
+.summary-toggle {
+  padding: 0.25rem 0.55rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: 4px;
+  background: #fff;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.summary-toggle:hover {
+  background: var(--paper-sunken);
+}
+
+.detail-row > td {
+  padding: 0;
+  border-bottom: 1px solid var(--rule-strong);
+  background: #fffdf9;
+}
+
+.detail-row .result-body {
+  border-top: 1px dashed var(--rule);
+  padding: 0.85rem 1rem 1rem;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.9rem;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 680px) {
+  .results-table thead {
+    display: none;
+  }
+  .results-table,
+  .results-table tbody,
+  .results-table tr,
+  .results-table td {
+    display: block;
+    width: 100%;
+  }
+  .summary-row {
+    padding: 0.7rem 0.75rem;
+    border-bottom: 1px solid var(--rule);
+  }
+  .summary-row > td {
+    padding: 0.18rem 0;
+    border-bottom: 0;
+  }
+  .summary-site,
+  .summary-reason {
+    max-width: none;
+  }
+  .summary-reason {
+    white-space: normal;
+  }
+  .summary-actions {
+    justify-content: flex-start;
+    margin-top: 0.25rem;
+  }
+  .detail-row > td {
+    padding: 0;
+  }
 }
 
 /* ------------------------------------------------------- empty and foot */

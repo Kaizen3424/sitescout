@@ -34,7 +34,14 @@ import {
 } from "./errors.js";
 import { errorMessage, fetchWithKeys, retryAfterMs, safeJson, stableStringify } from "./http.js";
 import type { KeyPool } from "./keys.js";
-import { GLOBAL_SCOPE, estimateInputTokens, keyHash, type QuotaGrant, type QuotaGuard } from "./quota.js";
+import {
+  GLOBAL_SCOPE,
+  estimateInputTokens,
+  keyHash,
+  millisecondsUntilPacificMidnight,
+  type QuotaGrant,
+  type QuotaGuard,
+} from "./quota.js";
 import type { ParsedAnswers } from "./types.js";
 
 const DECISIONS_URL = "https://generativelanguage.googleapis.com/v1beta/decisions";
@@ -404,6 +411,8 @@ export interface QuotaSignal {
   quotaId: string | null;
   /** The limit Google reports, when it says so (tokens or requests). */
   quotaValue: number | null;
+  /** Diagnostic dimensions such as model/location when Google reports them. */
+  quotaDimensions: Record<string, string> | null;
 }
 
 const DAY_LIMIT = /(per\s*day|perday|daily)/i;
@@ -440,6 +449,7 @@ export function readQuotaSignal(payload: unknown, res?: Response): QuotaSignal {
   let metric: string | null = null;
   let quotaId: string | null = null;
   let quotaValue: number | null = null;
+  let quotaDimensions: Record<string, string> | null = null;
   let retryMs: number | null = null;
 
   const error =
@@ -465,6 +475,17 @@ export function readQuotaSignal(payload: unknown, res?: Response): QuotaSignal {
           if (typeof first.quotaId === "string") quotaId = first.quotaId;
           const value = Number(first.quotaValue);
           if (Number.isFinite(value) && value > 0) quotaValue = value;
+          if (
+            first.quotaDimensions &&
+            typeof first.quotaDimensions === "object" &&
+            !Array.isArray(first.quotaDimensions)
+          ) {
+            const dims: Record<string, string> = {};
+            for (const [k, v] of Object.entries(first.quotaDimensions as Record<string, unknown>)) {
+              if (typeof v === "string" && v.trim()) dims[k] = v.trim();
+            }
+            if (Object.keys(dims).length > 0) quotaDimensions = dims;
+          }
         }
       }
       if (type.includes("RetryInfo")) {
@@ -485,6 +506,7 @@ export function readQuotaSignal(payload: unknown, res?: Response): QuotaSignal {
     metric,
     quotaId,
     quotaValue,
+    quotaDimensions,
   };
 }
 
@@ -544,7 +566,7 @@ async function askGroup(
     // fighting TypeScript's narrowing.
     const state: {
       held: { key: string; grant: QuotaGrant; estimate: number } | null;
-      refusal: { waitMs: number; scopeKey: string } | null;
+      refusal: { waitMs: number; scope: "minute" | "day"; scopeKey: string } | null;
       quota: QuotaSignal | null;
     } = { held: null, refusal: null, quota: null };
 
@@ -582,20 +604,30 @@ async function askGroup(
           if (!acquired.ok) {
             const shared = acquired.scopeKey === GLOBAL_SCOPE;
             console.warn(
-              `Gemini ${group.name}: the ${shared ? "shared" : "per-key"} token budget is spent, ` +
+              `Gemini ${group.name}: the ${shared ? "shared" : "project"} ${acquired.scope} budget is spent, ` +
                 `next slot in ${Math.round(acquired.waitMs / 1000)}s`,
             );
             if (shared) {
-              // Every key draws from the same budget, so walking the rest of
-              // the pool would only cost Redis calls before the same answer.
+              // Every project draws from the global ceiling, so walking further
+              // would only spend Redis calls before getting the same answer.
               throw new QuotaDeferredError(
                 `Gemini ${group.name}: the shared token budget is spent; ` +
                   `retrying in about ${Math.round(acquired.waitMs / 1000)}s`,
-                { retryAfterMs: acquired.waitMs, scope: "minute" },
+                { retryAfterMs: acquired.waitMs, scope: acquired.scope },
               );
             }
-            // Only this key is out: another one may still have room.
-            state.refusal = { waitMs: acquired.waitMs, scopeKey: acquired.scopeKey };
+            // Only this project is out: another project may still have room.
+            if (
+              !state.refusal ||
+              (state.refusal.scope === "day" && acquired.scope === "minute") ||
+              (state.refusal.scope === acquired.scope && acquired.waitMs < state.refusal.waitMs)
+            ) {
+              state.refusal = {
+                waitMs: acquired.waitMs,
+                scope: acquired.scope,
+                scopeKey: acquired.scopeKey,
+              };
+            }
             return false;
           }
           state.held = { key, grant: acquired.grant, estimate };
@@ -607,9 +639,22 @@ async function askGroup(
           if (reason === "rate_limited") {
             const signal = readQuotaSignal(response ? await peekJson(response) : null, response);
             state.quota = signal;
+            const waitMs =
+              signal.scope === "day" ? millisecondsUntilPacificMidnight() : signal.retryAfterMs;
             await quota.noteRateLimited(key, {
-              retryAfterMs: signal.retryAfterMs,
+              retryAfterMs: waitMs,
               scope: signal.scope,
+              dimensions: signal.quotaDimensions
+                ? {
+                    model: signal.quotaDimensions.model ?? null,
+                    location: signal.quotaDimensions.location ?? null,
+                    quotaId: signal.quotaId,
+                    quotaMetric: signal.metric,
+                  }
+                : {
+                    quotaId: signal.quotaId,
+                    quotaMetric: signal.metric,
+                  },
             });
             // The call was made, so it counts as a request, but it did not
             // burn tokens: give those back.
@@ -618,27 +663,42 @@ async function askGroup(
               `quota event: key ${keyHash(key)} hit its ${signal.scope} limit ` +
                 `(${signal.quotaId ?? signal.metric ?? "unknown"}` +
                 `${signal.quotaValue ? `=${signal.quotaValue}` : ""}), ` +
-                `retry in ${Math.round(signal.retryAfterMs / 1000)}s`,
+                `retry in ${Math.round(waitMs / 1000)}s`,
             );
             return;
+          }
+          if (response && (response.status === 401 || response.status === 403)) {
+            await quota.noteKeyInvalid(key);
           }
           if (current) await quota.abandon(current.grant);
         },
       });
     } catch (err) {
+      if (err instanceof QuotaDeferredError) throw err;
+      if (err instanceof FatalApiError) throw err;
+      const pf = await quota.preflight(pool.keys).catch(() => ({ status: "ok" as const }));
+      if (pf.status === "keys_invalid") {
+        throw new FatalApiError("All Gemini API keys were rejected (401/403). Check GEMINI_API_KEYS.");
+      }
+      if (pf.status === "daily") {
+        throw new QuotaDeferredError(
+          `Gemini ${group.name}: all projects reached their daily limit; waiting until midnight Pacific`,
+          { retryAfterMs: Math.max(60_000, pf.resumeAtMs - Date.now()), scope: "day" },
+        );
+      }
       const refusal = state.refusal;
       if (refusal) {
         throw new QuotaDeferredError(
           `Gemini ${group.name}: the ${
-            refusal.scopeKey === GLOBAL_SCOPE ? "shared" : "per-key"
-          } token budget is spent; retrying in about ${Math.round(refusal.waitMs / 1000)}s`,
-          { retryAfterMs: refusal.waitMs, scope: "minute" },
+            refusal.scopeKey === GLOBAL_SCOPE ? "shared" : "project"
+          } quota is spent; retrying in about ${Math.round(refusal.waitMs / 1000)}s`,
+          { retryAfterMs: refusal.waitMs, scope: refusal.scope },
         );
       }
       if (err instanceof KeyUnavailableError) {
         throw new QuotaDeferredError(`Gemini ${group.name}: ${err.message}`, {
           retryAfterMs: err.retryAfterMs,
-          scope: "minute",
+          scope: pf.status === "minute" ? "minute" : "minute",
         });
       }
       if (err instanceof NetworkError) throw new DecisionError(err.message);
@@ -682,10 +742,12 @@ async function askGroup(
     }
     if (res.status === 429) {
       const signal = state.quota ?? readQuotaSignal(payload, res);
+      const waitMs =
+        signal.scope === "day" ? millisecondsUntilPacificMidnight() : signal.retryAfterMs;
       throw new QuotaDeferredError(
         `Gemini is out of ${signal.scope === "day" ? "daily" : "per-minute"} quota ` +
           `(${signal.quotaId ?? signal.metric ?? "unknown limit"}): ${message}`,
-        { retryAfterMs: signal.retryAfterMs, scope: signal.scope },
+        { retryAfterMs: waitMs, scope: signal.scope },
       );
     }
     if (res.status >= 400) {

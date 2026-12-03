@@ -10,10 +10,19 @@
  * capture variance. One scrape, one Firecrawl credit.
  */
 import { createHash } from "node:crypto";
-import { CaptureError, DeadlineError, FatalApiError, NetworkError } from "./errors.js";
+import type { FirecrawlCredits } from "./credits.js";
+import {
+  CaptureError,
+  DeadlineError,
+  FatalApiError,
+  FirecrawlCreditsError,
+  FirecrawlRateLimitError,
+  KeyUnavailableError,
+  NetworkError,
+} from "./errors.js";
 import type { Settings } from "./env.js";
 import { USER_AGENT } from "./env.js";
-import { errorMessage, fetchWithKeys, fetchWithRetry, safeJson } from "./http.js";
+import { errorMessage, fetchWithKeys, fetchWithRetry, retryAfterMs, safeJson } from "./http.js";
 import type { KeyPool } from "./keys.js";
 import type { Capture } from "./types.js";
 
@@ -25,6 +34,8 @@ const MIN_FRAME_BYTES = 12_000;
 interface RequestOptions {
   signal?: AbortSignal;
   deadline: number;
+  credits?: FirecrawlCredits;
+  whenExhausted?: "wait" | "fail";
 }
 
 interface Frame {
@@ -123,6 +134,30 @@ function captureActions(settings: Settings): Record<string, unknown>[] {
   return actions;
 }
 
+async function throwResourceError(
+  status: number | null,
+  credits?: FirecrawlCredits,
+  retryWaitMs?: number,
+): Promise<never> {
+  const pf = credits ? await credits.preflight(false).catch(() => null) : null;
+  if (status === 402 || pf?.allExhausted) {
+    throw new FirecrawlCreditsError(
+      "All Firecrawl API keys are out of credits (402). Add keys or top up.",
+      pf?.earliestResumeAt ?? null,
+    );
+  }
+  if (status === 401 || status === 403 || pf?.allInvalid) {
+    throw new FatalApiError("All Firecrawl API keys were rejected (401/403). Check FIRECRAWL_API_KEYS.");
+  }
+  if (status === 429 || pf?.allCooling || retryWaitMs !== undefined) {
+    const wait = pf?.soonestReadyAt
+      ? Math.max(5_000, pf.soonestReadyAt - Date.now())
+      : (retryWaitMs ?? 60_000);
+    throw new FirecrawlRateLimitError("All Firecrawl API keys are rate-limited (429).", wait);
+  }
+  throw new FatalApiError("All Firecrawl API keys are unavailable.");
+}
+
 async function firecrawlScrape(
   settings: Settings,
   pool: KeyPool,
@@ -173,8 +208,28 @@ async function firecrawlScrape(
       timeoutMs: settings.scrapeTimeoutMs + 30_000,
       deadline: opts.deadline,
       signal: opts.signal,
+      whenExhausted: opts.whenExhausted ?? "wait",
+      prepare: opts.credits ? (key) => opts.credits!.isKeyUsable(key) : undefined,
+      discard: opts.credits
+        ? async (key, reason, response) => {
+            if (reason === "rate_limited") {
+              const wait = (response ? retryAfterMs(response, 15 * 60_000) : null) ?? 60_000;
+              await opts.credits!.markCooldown(key, wait);
+            } else if (response?.status === 402) {
+              await opts.credits!.markExhausted(key);
+            } else if (response?.status === 401 || response?.status === 403) {
+              await opts.credits!.markInvalid(key);
+            }
+          }
+        : undefined,
     });
   } catch (err) {
+    if (err instanceof FatalApiError) {
+      await throwResourceError(null, opts.credits);
+    }
+    if (err instanceof KeyUnavailableError) {
+      await throwResourceError(429, opts.credits, err.retryAfterMs);
+    }
     if (err instanceof NetworkError) throw new CaptureError(err.message);
     throw err;
   }
@@ -182,14 +237,15 @@ async function firecrawlScrape(
   const payload = await safeJson(res);
   const message = errorMessage(payload, res);
 
-  if (res.status === 401) {
-    throw new FatalApiError("All Firecrawl API keys were rejected (401). Check FIRECRAWL_API_KEYS.");
+  if (res.status === 401 || res.status === 403) {
+    await throwResourceError(res.status, opts.credits);
   }
   if (res.status === 402) {
-    throw new FatalApiError("All Firecrawl API keys are out of credits (402). Add keys or top up.");
+    await throwResourceError(402, opts.credits);
   }
   if (res.status === 429) {
-    throw new CaptureError("All Firecrawl API keys are rate-limited (429).");
+    const wait = retryAfterMs(res, 15 * 60_000) ?? 60_000;
+    await throwResourceError(429, opts.credits, wait);
   }
   if (res.status >= 400) {
     throw new CaptureError(`Firecrawl HTTP ${res.status}: ${message}`, classifyFailure(message));
@@ -354,7 +410,13 @@ export async function captureSite(
         fetchedAt: Date.now(),
       };
     } catch (err) {
-      if (err instanceof FatalApiError) throw err;
+      if (
+        err instanceof FatalApiError ||
+        err instanceof FirecrawlCreditsError ||
+        err instanceof FirecrawlRateLimitError
+      ) {
+        throw err;
+      }
       if (err instanceof CaptureError) {
         if (err.kind === "down" || err.kind === "blocked") throw err; // retrying will not help
         lastError = err;
@@ -393,7 +455,13 @@ export async function captureSite(
       fetchedAt: Date.now(),
     };
   } catch (err) {
-    if (err instanceof FatalApiError) throw err;
+    if (
+      err instanceof FatalApiError ||
+      err instanceof FirecrawlCreditsError ||
+      err instanceof FirecrawlRateLimitError
+    ) {
+      throw err;
+    }
     if (err instanceof CaptureError && (err.kind === "down" || err.kind === "blocked")) throw err;
     throw err instanceof CaptureError ? (lastError ?? err) : err;
   }

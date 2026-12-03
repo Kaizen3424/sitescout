@@ -6,7 +6,7 @@
     <title>SiteScout — find sites worth a redesign</title>
     <meta
       name="description"
-      content="Check up to 50 business websites at once and see which ones are worth pitching a redesign to. Batch keeps running when you close the tab."
+      content="Check up to 1,000 business websites at once and see which ones are worth pitching a redesign to. Batch keeps running when you close the tab."
     />
     <meta name="theme-color" content="#f4f1ea" />
     <link
@@ -43,13 +43,13 @@
     <main class="wrap" id="main">
       <!-- ---------------------------------------------------------- home -->
       <section class="view" id="view-home">
-        <div class="panel composer">
+        <div class="panel composer" id="composer-panel">
           <div class="panel-head">
             <h1>Check a batch of websites</h1>
-            <p class="lede">
-              Paste up to 50 addresses. Each one gets three readable screenshots and a design verdict.
-              Close the tab whenever you like — the batch keeps running, and the reports stay
-              here for 30 days.
+            <p class="lede" id="home-lede">
+              Paste up to 1,000 addresses or drop a .txt / .csv file. Each site gets three
+              readable screenshots and a design verdict. Close the tab whenever you like — the
+              batch keeps running in the background, and reports stay here for 30 days.
             </p>
           </div>
 
@@ -62,14 +62,16 @@
                 spellcheck="false"
                 autocomplete="off"
                 autocapitalize="off"
-                placeholder="arngren.net&#10;funda.nl&#10;https://www.example-bakery.nl"
+                placeholder="arngren.net&#10;funda.nl&#10;https://www.example-bakery.nl&#10;(or drop a .txt / .csv file here)"
               ></textarea>
             </div>
 
             <div class="field-foot">
-              <span id="url-count" class="mono strong">0 / 50</span>
+              <span id="url-count" class="mono strong">0 / 1,000</span>
               <span class="dot" aria-hidden="true">·</span>
               <span class="hint">One per line. Duplicates are merged.</span>
+              <span class="dot" aria-hidden="true" id="estimate-dot" hidden>·</span>
+              <span id="credit-estimate" class="hint mono" hidden></span>
               <span id="url-warning" class="warn-text" role="alert"></span>
             </div>
 
@@ -109,6 +111,9 @@
               <p class="job-sub mono" id="job-sub"></p>
             </div>
             <div class="job-head-actions">
+              <button class="btn btn-ghost" id="job-pause" type="button" hidden>Pause</button>
+              <button class="btn btn-primary" id="job-resume" type="button" hidden>Resume</button>
+              <button class="btn btn-ghost" id="job-cancel" type="button" hidden>Cancel</button>
               <button class="btn btn-ghost" id="copy-link" type="button">Copy link</button>
               <button class="btn btn-ghost" id="job-add-list" type="button" hidden>
                 Add to list
@@ -132,6 +137,11 @@
             <p class="progress-text" id="progress-text" aria-live="polite"></p>
           </div>
 
+          <div class="job-banner" id="job-banner" role="status" aria-live="polite" hidden>
+            <span class="job-banner-text" id="job-banner-text"></span>
+            <button class="btn btn-ghost" id="banner-resume" type="button" hidden>Resume</button>
+          </div>
+
           <div class="totals" id="job-totals"></div>
 
           <div class="toolbar" id="toolbar" hidden>
@@ -139,20 +149,52 @@
               type="search"
               id="search"
               class="search"
-              placeholder="Filter by address or reason…"
+              placeholder="Filter loaded rows by address, business or reason…"
               aria-label="Filter results"
             />
-            <select id="sort" class="select" aria-label="Sort results">
+            <select id="verdict-filter" class="select" aria-label="Filter by verdict">
+              <option value="">Every verdict</option>
+              <option value="REACH_OUT">Reach out</option>
+              <option value="MAYBE">Maybe</option>
+              <option value="SKIP">Skip</option>
+              <option value="SITE_DOWN">Site down</option>
+              <option value="UNSCORED">Unscored</option>
+            </select>
+            <select id="sort" class="select" aria-label="Sort loaded results">
+              <option value="index-asc">Batch order</option>
               <option value="need-desc">Highest need first</option>
               <option value="quality-asc">Worst design first</option>
               <option value="url-asc">Address A–Z</option>
             </select>
-            <span class="spacer"></span>
-            <a class="btn btn-ghost" id="download" href="#" download>Download JSON</a>
+            <button class="btn btn-ghost" id="load-all" type="button" hidden>
+              Load all summaries
+            </button>
+            <button class="btn btn-ghost" id="download" type="button">Download JSON</button>
           </div>
 
           <p class="form-error" id="job-error" role="alert" hidden></p>
-          <div class="results" id="results"></div>
+
+          <div class="results-table-wrap" id="results-wrap" hidden>
+            <table class="results-table" id="results-table">
+              <thead>
+                <tr>
+                  <th scope="col">Verdict</th>
+                  <th scope="col">Website</th>
+                  <th scope="col">Score</th>
+                  <th scope="col">Summary</th>
+                  <th scope="col"><span class="skip">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody id="results"></tbody>
+            </table>
+          </div>
+
+          <div class="pager" id="results-pager" hidden>
+            <button class="btn btn-ghost" id="page-prev" type="button">Previous</button>
+            <span class="mono hint" id="page-info">Page 1</span>
+            <button class="btn btn-ghost" id="page-next" type="button">Next</button>
+          </div>
+
           <div class="empty" id="job-empty" hidden></div>
 
           <div class="job-foot" id="job-foot" hidden>

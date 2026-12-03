@@ -7,17 +7,35 @@ import { timingSafeEqual } from "node:crypto";
 import { API_VERSION } from "./_lib/env.js";
 import { ConfigError, FatalApiError, InvalidUrlError, ListError, SiteScoutError } from "./_lib/errors.js";
 import {
+  buildGzippedReportJson,
   consumeQuota,
   createJob,
   dispatchJob,
   isValidJobId,
   loadJobConfig,
+  publicJobLimits,
+  publishChunk,
   readJob,
-  readJobEntries,
+  readJobResultItem,
+  readJobResultsPage,
+  readJobResultsRange,
   readMeta,
+  readTodayUrlUsage,
+  resultCount,
   verifyCallback,
+  type JobConfig,
   type JobView,
+  type PauseReason,
 } from "./_lib/jobs.js";
+import {
+  cancelJob,
+  maybeKickJob,
+  pauseJob,
+  queueHealth,
+  resumeJob,
+  runWatchdog,
+  workerLeaseInfo,
+} from "./_lib/jobqueue.js";
 import {
   MAX_BULK_KEYS,
   MAX_DETAIL_KEYS,
@@ -34,9 +52,10 @@ import {
   type ListSettings,
   type ManagementMode,
 } from "./_lib/lists.js";
-import { processJobItem } from "./_lib/jobrunner.js";
+import { processJobItem, runChunk } from "./_lib/jobrunner.js";
 import { analyzeUrl, failedReport, type AnalyzeDeps } from "./_lib/pipeline.js";
-import { baseReport, verdictTotals } from "./_lib/report.js";
+import { hasRedis } from "./_lib/redis.js";
+import { baseReport, VERDICT_ORDER, verdictTotals } from "./_lib/report.js";
 import { getRuntime, type Runtime } from "./_lib/runtime.js";
 import type { Report } from "./_lib/types.js";
 import { normalizeUrl } from "./_lib/urls.js";
@@ -108,60 +127,132 @@ function budgetReport(url: string): Report {
 async function health(): Promise<Response> {
   try {
     const runtime = getRuntime();
+    const jobLimits = publicJobLimits();
+    const redisAvailable = hasRedis();
+
     let quota: Record<string, unknown> | null = null;
     try {
       const snapshot = await runtime.quota.report(runtime.settings.geminiKeys);
       quota = {
         window_s: 60,
-        tokens_per_minute: runtime.settings.geminiTokensPerMinute,
-        requests_per_minute: runtime.settings.geminiRequestsPerMinute,
+        tokens_per_minute: snapshot.tokensPerMinute,
+        requests_per_minute: snapshot.requestsPerMinute,
         global: {
           tokens_used: snapshot.global.tokensUsed,
           requests_used: snapshot.global.requestsUsed,
           cooldown_s: Math.max(0, Math.round((snapshot.global.cooldownUntil - Date.now()) / 1000)),
         },
+        projects: snapshot.projects.map((p) => ({
+          id: p.id,
+          source: p.source,
+          keys: p.keys,
+          tokens_used: p.tokensUsed,
+          requests_used: p.requestsUsed,
+          tokens_limit: p.tokensLimit,
+          requests_limit: p.requestsLimit,
+          cooldown_s: Math.round(p.cooldownMs / 1000),
+          daily_reset_at: p.dailyResetAt,
+          dimensions: p.dimensions,
+        })),
+        suggested_gemini_projects: snapshot.suggestedProjects,
         // Only hashes: never the key itself.
         keys: snapshot.keys.map((entry) => ({
           hash: entry.hash,
+          project: entry.project,
           tokens_used: entry.tokensUsed,
           requests_used: entry.requestsUsed,
           cooldown_s: Math.round(entry.cooldownMs / 1000),
+          dead: entry.dead,
         })),
       };
     } catch (err) {
       console.warn(`health: quota snapshot failed: ${err instanceof Error ? err.message : String(err)}`);
     }
-    let lists: Record<string, unknown> | null = null;
+
+    let firecrawl: Record<string, unknown> | null = null;
     try {
-      const settings = listSettings();
-      const store = getListStore();
-      const all = await store.readLists();
-      const counts = await Promise.all(all.map((list) => store.siteCount(list.id)));
-      lists = {
-        management: settings.management,
-        count: all.length,
-        sites: counts.reduce((sum, count) => sum + count, 0),
-        max_lists: settings.maxLists,
-        max_sites_per_list: settings.maxSitesPerList,
+      const fc = await runtime.credits.preflight(false);
+      firecrawl = {
+        effective_remaining: fc.totalEffectiveCredits,
+        teams: fc.teams.map((t) => ({
+          team_key: t.teamKey,
+          remaining: t.remaining,
+          plan_credits: t.planCredits,
+          period_end: t.periodEnd,
+          keys: t.keyHashes,
+        })),
+        keys: fc.keys.map((k) => ({
+          hash: k.hash,
+          team_key: k.teamKey,
+          remaining: k.remaining,
+          plan_credits: k.planCredits,
+          period_end: k.periodEnd,
+          dead_until: k.deadUntil ? new Date(k.deadUntil).toISOString() : null,
+          invalid: k.invalid,
+          cooldown_s: k.cooldownUntil > Date.now() ? Math.round((k.cooldownUntil - Date.now()) / 1000) : 0,
+        })),
       };
     } catch (err) {
-      console.warn(`health: lists snapshot failed: ${err instanceof Error ? err.message : String(err)}`);
+      console.warn(`health: firecrawl credits failed: ${err instanceof Error ? err.message : String(err)}`);
     }
+
+    let jobs: Record<string, unknown> | null = null;
+    let usage: Record<string, unknown> = {
+      today_urls: null,
+      daily_url_budget: jobLimits.dailyUrlBudget,
+    };
+    if (redisAvailable) {
+      try {
+        const [qh, todayUrls] = await Promise.all([queueHealth(), readTodayUrlUsage()]);
+        jobs = qh as unknown as Record<string, unknown>;
+        usage = { today_urls: todayUrls, daily_url_budget: jobLimits.dailyUrlBudget };
+      } catch (err) {
+        console.warn(`health: queue snapshot failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    let lists: Record<string, unknown> | null = null;
+    if (redisAvailable) {
+      try {
+        const settings = listSettings();
+        const store = getListStore();
+        const all = await store.readLists();
+        const counts = await Promise.all(all.map((list) => store.siteCount(list.id)));
+        lists = {
+          management: settings.management,
+          count: all.length,
+          sites: counts.reduce((sum, count) => sum + count, 0),
+          max_lists: settings.maxLists,
+          max_sites_per_list: settings.maxSitesPerList,
+        };
+      } catch (err) {
+        console.warn(`health: lists snapshot failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
     return json({
       ok: true,
       version: API_VERSION,
       // Which commit is actually serving this request, so a deploy can be verified.
       commit: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) ?? null,
+      engine: jobLimits.engine,
       model: runtime.settings.decisionModel,
+      redis: redisAvailable,
       keys: {
         firecrawl: runtime.firecrawl.summary(),
         gemini: runtime.gemini.summary(),
       },
+      firecrawl,
       quota,
+      jobs,
+      usage,
       lists,
       limits: {
         max_urls: runtime.settings.maxUrls,
+        max_job_urls: jobLimits.maxUrls,
+        daily_url_budget: jobLimits.dailyUrlBudget,
         concurrency: runtime.settings.concurrency,
+        chunk_concurrency: jobLimits.chunkConcurrency,
         max_key_attempts: runtime.settings.maxKeyAttempts,
         request_deadline_s: Math.round(runtime.settings.requestDeadlineMs / 1000),
       },
@@ -208,6 +299,7 @@ function analyzeDeps(runtime: Runtime): AnalyzeDeps {
     firecrawl: runtime.firecrawl,
     gemini: runtime.gemini,
     quota: runtime.quota,
+    credits: runtime.credits,
   };
 }
 
@@ -347,7 +439,30 @@ function clientIp(request: Request): string {
 }
 
 function jobPayload(view: JobView): Record<string, unknown> {
-  return { ...view, totals: verdictTotals(view.results) };
+  return { ...view };
+}
+
+async function handleConfig(): Promise<Response> {
+  try {
+    const limits = publicJobLimits();
+    const model = (process.env.SITESCOUT_MODEL ?? "").trim() || "gemini-decision-1";
+    const rawMaxBytes = Number(process.env.SITESCOUT_MAX_IMAGE_BYTES ?? 18 * 1024 * 1024);
+    const maxImageBytes = Number.isFinite(rawMaxBytes) && rawMaxBytes > 0
+      ? rawMaxBytes
+      : 18 * 1024 * 1024;
+    return json({
+      ok: true,
+      maxUrls: limits.maxUrls,
+      dailyUrlBudget: limits.dailyUrlBudget,
+      maxImageBytes,
+      model,
+      engine: limits.engine,
+      chunkConcurrency: limits.chunkConcurrency,
+      ttlDays: limits.ttlDays,
+    });
+  } catch (err) {
+    return serverError(err);
+  }
 }
 
 async function handleCreateJob(request: Request): Promise<Response> {
@@ -414,6 +529,28 @@ async function handleCreateJob(request: Request): Promise<Response> {
     });
   }
 
+  let creditWarning: string | null = null;
+  let creditEstimate: { remaining: number; needed: number; teams: number } | null = null;
+  try {
+    const fc = await runtime.credits.preflight(false);
+    creditEstimate = {
+      remaining: fc.totalEffectiveCredits,
+      needed: urls.length,
+      teams: fc.teams.length,
+    };
+    if (fc.allInvalid) {
+      creditWarning =
+        "All configured Firecrawl keys look invalid (401/403). The batch was saved, " +
+        "and will pause until valid keys are added.";
+    } else if (fc.totalEffectiveCredits < urls.length) {
+      creditWarning =
+        `Only ${fc.totalEffectiveCredits} Firecrawl credit(s) appear available for ` +
+        `${urls.length} websites. The batch will pause cleanly if credits run out.`;
+    }
+  } catch (err) {
+    console.warn(`credit preflight skipped: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
   let job: JobView;
   try {
     const meta = await createJob(urls, parsed.fresh, config);
@@ -424,7 +561,7 @@ async function handleCreateJob(request: Request): Promise<Response> {
         id: meta.id,
         createdAt: meta.createdAt,
         total: meta.total,
-        firstUrl: meta.urls[0] ?? "",
+        firstUrl: meta.firstUrl,
       });
     } catch (err) {
       console.warn(
@@ -436,12 +573,24 @@ async function handleCreateJob(request: Request): Promise<Response> {
     if (config.inline) {
       // Development convenience: no public URL is reachable by QStash, so run
       // the batch inside the request. Keep batches small when you use this.
-      await Promise.allSettled(
-        urls.map((_, index) => processJobItem(meta.id, index, analyzeDeps(runtime))),
-      );
+      if (config.engine === "queue") {
+        const deps = analyzeDeps(runtime);
+        for (let iter = 0; iter < 50; iter += 1) {
+          const res = await runChunk(deps, { preferredJobId: meta.id, config });
+          if (res.skipped || res.nextSchedule?.kind !== "chunk") break;
+        }
+      } else {
+        await Promise.allSettled(
+          urls.map((_, index) => processJobItem(meta.id, index, analyzeDeps(runtime))),
+        );
+      }
     } else {
       try {
-        await dispatchJob(meta.id, config);
+        if (config.engine === "queue") {
+          await publishChunk(config, { jobId: meta.id });
+        } else {
+          await dispatchJob(meta.id, config);
+        }
       } catch (err) {
         console.error("job dispatch failed", err);
         const view = await readJob(meta.id, config);
@@ -451,7 +600,8 @@ async function handleCreateJob(request: Request): Promise<Response> {
             dispatched: false,
             warning:
               "The batch was saved but the background queue could not be reached. " +
-              "Open the batch and press Start analysis to try again.",
+              "Open the batch and press Retry or Resume to try again.",
+            ...(creditEstimate ? { credits: creditEstimate } : {}),
             job: view ? jobPayload(view) : { id: meta.id, total: meta.total },
           },
           201,
@@ -465,12 +615,21 @@ async function handleCreateJob(request: Request): Promise<Response> {
     return serverError(err);
   }
 
-  return json({ ok: true, dispatched: true, job: jobPayload(job) }, 201);
+  return json(
+    {
+      ok: true,
+      dispatched: true,
+      ...(creditWarning ? { warning: creditWarning } : {}),
+      ...(creditEstimate ? { credits: creditEstimate } : {}),
+      job: jobPayload(job),
+    },
+    201,
+  );
 }
 
 async function handleRunJobItem(request: Request): Promise<Response> {
   let runtime: Runtime;
-  let config;
+  let config: JobConfig;
   try {
     runtime = getRuntime();
     config = loadJobConfig();
@@ -479,31 +638,82 @@ async function handleRunJobItem(request: Request): Promise<Response> {
   }
 
   const raw = await request.text();
-  if (!(await verifyCallback(raw, request.headers.get("upstash-signature"), config))) {
+  if (!(await verifyCallback(raw, request.headers.get("upstash-signature"), config, "/v1/jobs/run"))) {
     return failure("Missing or invalid QStash signature.", 401);
   }
 
-  let body: unknown;
-  try {
-    body = JSON.parse(raw);
-  } catch {
-    return failure("Body is not valid JSON.", 400);
-  }
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return failure("Body must be a JSON object.", 400);
+  let body: unknown = {};
+  if (raw.trim() !== "") {
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return failure("Body is not valid JSON.", 400);
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return failure("Body must be a JSON object.", 400);
+    }
   }
   const record = body as Record<string, unknown>;
-  const jobId = typeof record.jobId === "string" ? record.jobId : "";
-  const index = typeof record.index === "number" ? record.index : Number(record.index);
-  if (!isValidJobId(jobId) || !Number.isInteger(index) || index < 0) {
-    return failure("Expected { \"jobId\": \"...\", \"index\": 0 }.", 400);
+
+  if (record.index !== undefined && record.index !== null) {
+    const jobId = typeof record.jobId === "string" ? record.jobId : "";
+    const index = typeof record.index === "number" ? record.index : Number(record.index);
+    if (!isValidJobId(jobId) || !Number.isInteger(index) || index < 0) {
+      return failure("Expected { \"jobId\": \"...\", \"index\": 0 }.", 400);
+    }
+    try {
+      const result = await processJobItem(jobId, index, analyzeDeps(runtime));
+      return json({ ok: true, ...result });
+    } catch (err) {
+      return serverError(err);
+    }
   }
 
+  const preferredJobId =
+    typeof record.jobId === "string" && isValidJobId(record.jobId) ? record.jobId : undefined;
   try {
-    const result = await processJobItem(jobId, index, analyzeDeps(runtime));
+    const result = await runChunk(analyzeDeps(runtime), { preferredJobId, config });
     return json({ ok: true, ...result });
   } catch (err) {
     // A 5xx makes QStash retry, which is what we want for a transient failure.
+    return serverError(err);
+  }
+}
+
+async function clearResourceCachesOnResume(
+  runtime: Runtime,
+  reason: PauseReason | null,
+): Promise<void> {
+  if (reason === "firecrawl_credits" || reason === "firecrawl_keys") {
+    await runtime.credits.invalidateAll();
+    runtime.firecrawl.resetStates();
+  } else if (reason === "gemini_keys") {
+    await runtime.quota.clearInvalidKeys();
+    runtime.gemini.resetStates();
+  }
+}
+
+async function handleWatchJobs(request: Request): Promise<Response> {
+  let runtime: Runtime;
+  let config: JobConfig;
+  try {
+    runtime = getRuntime();
+    config = loadJobConfig();
+  } catch (err) {
+    return serverError(err);
+  }
+
+  const raw = await request.text();
+  if (!(await verifyCallback(raw, request.headers.get("upstash-signature"), config, "/v1/jobs/watch"))) {
+    return failure("Missing or invalid QStash signature.", 401);
+  }
+
+  try {
+    const report = await runWatchdog(config, {
+      onAutoResume: async (_id, reason) => clearResourceCachesOnResume(runtime, reason),
+    });
+    return json({ ok: true, ...report });
+  } catch (err) {
     return serverError(err);
   }
 }
@@ -514,7 +724,87 @@ async function handleGetJob(jobId: string): Promise<Response> {
     if (!isValidJobId(jobId)) return failure("Unknown batch.", 404);
     const view = await readJob(jobId, config);
     if (!view) return failure("This batch has expired or does not exist.", 404);
-    return json({ ok: true, job: jobPayload(view) });
+    const kicked = await maybeKickJob(view, config, {
+      onAutoResume: async (_id, reason) => clearResourceCachesOnResume(getRuntime(), reason),
+    }).catch((err) => {
+      console.warn(`lazy kick failed for ${jobId}: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    });
+    const finalView = kicked ? ((await readJob(jobId, config)) ?? view) : view;
+    return json({ ok: true, job: jobPayload(finalView) });
+  } catch (err) {
+    return serverError(err);
+  }
+}
+
+async function handlePauseJob(jobId: string): Promise<Response> {
+  try {
+    const config = loadJobConfig();
+    if (!isValidJobId(jobId)) return failure("Unknown batch.", 404);
+    const meta = await readMeta(jobId);
+    if (!meta) return failure("This batch has expired or does not exist.", 404);
+    if (meta.status === "completed" || meta.status === "cancelled" || meta.status === "failed") {
+      return failure("This batch has already finished.", 409);
+    }
+    if (meta.status !== "paused") {
+      await pauseJob(jobId, "user", null, config);
+    }
+    const after = await readJob(jobId, config);
+    return json({ ok: true, job: jobPayload(after!) });
+  } catch (err) {
+    return serverError(err);
+  }
+}
+
+async function handleResumeJob(jobId: string): Promise<Response> {
+  try {
+    const config = loadJobConfig();
+    const runtime = getRuntime();
+    if (!isValidJobId(jobId)) return failure("Unknown batch.", 404);
+    const meta = await readMeta(jobId);
+    if (!meta) return failure("This batch has expired or does not exist.", 404);
+    if (meta.status === "completed" || meta.status === "cancelled" || meta.status === "failed") {
+      return failure("This batch has already finished.", 409);
+    }
+    const res = await resumeJob(jobId, config);
+    await clearResourceCachesOnResume(runtime, res.previousReason);
+
+    if (config.inline && config.engine === "queue") {
+      const deps = analyzeDeps(runtime);
+      for (let iter = 0; iter < 50; iter += 1) {
+        const chunkRes = await runChunk(deps, { preferredJobId: jobId, config });
+        if (chunkRes.skipped || chunkRes.nextSchedule?.kind !== "chunk") break;
+      }
+    } else if (config.engine === "queue") {
+      const lease = await workerLeaseInfo();
+      if (!lease.held) {
+        await publishChunk(config, { jobId }).catch((err) => {
+          console.warn(`resume publish failed for ${jobId}: ${err instanceof Error ? err.message : String(err)}`);
+        });
+      }
+    }
+
+    const after = await readJob(jobId, config);
+    return json({ ok: true, resumed: res.resumed, job: jobPayload(after!) });
+  } catch (err) {
+    return serverError(err);
+  }
+}
+
+async function handleCancelJob(jobId: string): Promise<Response> {
+  try {
+    const config = loadJobConfig();
+    if (!isValidJobId(jobId)) return failure("Unknown batch.", 404);
+    const meta = await readMeta(jobId);
+    if (!meta) return failure("This batch has expired or does not exist.", 404);
+    if (meta.status === "completed") {
+      return failure("This batch has already completed.", 409);
+    }
+    if (meta.status !== "cancelled") {
+      await cancelJob(jobId, config);
+    }
+    const after = await readJob(jobId, config);
+    return json({ ok: true, job: jobPayload(after!) });
   } catch (err) {
     return serverError(err);
   }
@@ -553,19 +843,94 @@ async function handleRetryJob(jobId: string): Promise<Response> {
   }
 }
 
-async function handleJobReport(jobId: string): Promise<Response> {
+async function handleJobResults(request: Request, jobId: string): Promise<Response> {
   try {
-    const config = loadJobConfig();
+    loadJobConfig();
     if (!isValidJobId(jobId)) return failure("Unknown batch.", 404);
-    const view = await readJob(jobId, config);
-    if (!view) return failure("This batch has expired or does not exist.", 404);
-    // Same shape as the CLI's report.json: a plain array of reports.
-    return new Response(JSON.stringify(view.results, null, 2), {
+    const meta = await readMeta(jobId);
+    if (!meta) return failure("This batch has expired or does not exist.", 404);
+
+    const url = new URL(request.url);
+    const rawOffset = url.searchParams.get("offset");
+    const rawLimit = url.searchParams.get("limit");
+    const rawVerdict = (url.searchParams.get("verdict") ?? "").trim();
+
+    const offset = rawOffset === null ? 0 : Number(rawOffset);
+    const limit = rawLimit === null ? 50 : Number(rawLimit);
+    if (!Number.isFinite(offset) || offset < 0) {
+      return failure("'offset' must be a non-negative integer.", 400);
+    }
+    if (!Number.isFinite(limit) || limit < 1) {
+      return failure("'limit' must be at least 1.", 400);
+    }
+    if (rawVerdict && !(VERDICT_ORDER as readonly string[]).includes(rawVerdict)) {
+      return failure(`Unknown verdict filter '${rawVerdict}'.`, 400);
+    }
+
+    const page = await readJobResultsPage(jobId, {
+      offset: Math.trunc(offset),
+      limit: Math.trunc(limit),
+      verdict: rawVerdict || null,
+    });
+    return json({ ok: true, ...page });
+  } catch (err) {
+    return serverError(err);
+  }
+}
+
+async function handleJobResultItem(jobId: string, rawIndex: string): Promise<Response> {
+  try {
+    loadJobConfig();
+    if (!isValidJobId(jobId)) return failure("Unknown batch.", 404);
+    const index = Number(rawIndex);
+    if (!Number.isInteger(index) || index < 0) {
+      return failure("Result not found.", 404);
+    }
+    const meta = await readMeta(jobId);
+    if (!meta) return failure("This batch has expired or does not exist.", 404);
+    if (index >= meta.total) return failure("Result not found.", 404);
+
+    const report = await readJobResultItem(jobId, index);
+    if (!report) return failure("Result not found.", 404);
+    return json({ ok: true, index, report });
+  } catch (err) {
+    return serverError(err);
+  }
+}
+
+async function handleJobReport(request: Request, jobId: string): Promise<Response> {
+  try {
+    loadJobConfig();
+    if (!isValidJobId(jobId)) return failure("Unknown batch.", 404);
+    const meta = await readMeta(jobId);
+    if (!meta) return failure("This batch has expired or does not exist.", 404);
+
+    const url = new URL(request.url);
+    const rawOffset = url.searchParams.get("offset");
+    const rawLimit = url.searchParams.get("limit");
+    const offset = rawOffset === null ? 0 : Number(rawOffset);
+    const limit = rawLimit === null ? meta.total : Number(rawLimit);
+    if (!Number.isFinite(offset) || offset < 0) {
+      return failure("'offset' must be a non-negative integer.", 400);
+    }
+    if (!Number.isFinite(limit) || limit < 0) {
+      return failure("'limit' must be a non-negative integer.", 400);
+    }
+
+    const gz = await buildGzippedReportJson(
+      jobId,
+      meta.total,
+      Math.trunc(offset),
+      Math.trunc(limit),
+    );
+    return new Response(new Uint8Array(gz), {
       status: 200,
       headers: {
         "content-type": "application/json; charset=utf-8",
+        "content-encoding": "gzip",
         "content-disposition": `attachment; filename="sitescout-${jobId}.json"`,
         "cache-control": "no-store",
+        vary: "Accept-Encoding",
       },
     });
   } catch (err) {
@@ -974,7 +1339,7 @@ async function handleListBatches(request: Request, listId: string): Promise<Resp
   }
 }
 
-/** Adds one finished batch to one or more lists. */
+/** Adds one finished (or partial) batch to one or more lists, in chunks up to 250. */
 async function handleImportJob(request: Request): Promise<Response> {
   const ctx = listContext(request);
   if (ctx instanceof Response) return ctx;
@@ -993,12 +1358,26 @@ async function handleImportJob(request: Request): Promise<Response> {
       throw new ListError(`At most ${ctx.settings.maxLists} lists at once.`, 400);
     }
 
+    const rawOffset = body.offset === undefined ? 0 : Number(body.offset);
+    const rawLimit = body.limit === undefined ? 200 : Number(body.limit);
+    if (!Number.isFinite(rawOffset) || rawOffset < 0) {
+      throw new ListError("'offset' must be a non-negative integer.", 400);
+    }
+    if (!Number.isFinite(rawLimit) || rawLimit < 1) {
+      throw new ListError("'limit' must be at least 1.", 400);
+    }
+    const offset = Math.trunc(rawOffset);
+    const limit = Math.min(250, Math.trunc(rawLimit));
+
     const meta = await readMeta(jobId);
     if (!meta) throw new ListError("This batch has expired or does not exist.", 404);
-    const entries = await readJobEntries(jobId);
-    if (entries.length === 0) {
+    const doneCount = await resultCount(jobId);
+    if (doneCount === 0) {
       throw new ListError("This batch has no finished reports yet.", 409);
     }
+
+    const entries = await readJobResultsRange(jobId, offset, limit);
+    const nextOffset = offset + limit < meta.total ? offset + limit : null;
 
     const results: Record<string, unknown>[] = [];
     for (const listId of listIds) {
@@ -1007,7 +1386,7 @@ async function handleImportJob(request: Request): Promise<Response> {
         const { counts } = await ctx.store.importJob(listId, jobId, entries, {
           createdAt: meta.createdAt,
           total: meta.total,
-          firstUrl: meta.urls[0] ?? "",
+          firstUrl: meta.firstUrl,
         });
         results.push({ listId, ok: true, ...counts });
       } catch (err) {
@@ -1018,7 +1397,11 @@ async function handleImportJob(request: Request): Promise<Response> {
 
     return json({
       ok: true,
-      batch: { total: meta.total, ready: entries.length },
+      batch: { total: meta.total, ready: doneCount },
+      offset,
+      limit,
+      importedInChunk: entries.length,
+      nextOffset,
       results,
     });
   } catch (err) {
@@ -1069,6 +1452,7 @@ async function handleImportReports(request: Request): Promise<Response> {
 interface Route {
   pathname: string;
   jobId: string;
+  index: string;
   listId: string;
   siteKey: string;
 }
@@ -1085,12 +1469,15 @@ function routeParam(value: string | null): string {
 function routeOf(url: URL): Route {
   const forced = url.searchParams.get("__route");
   const jobId = (url.searchParams.get("jobId") ?? "").trim();
+  const index = (url.searchParams.get("index") ?? "").trim();
   const listId = routeParam(url.searchParams.get("listId"));
   const siteKey = routeParam(url.searchParams.get("siteKey"));
-  const base = { jobId, listId, siteKey };
+  const base = { jobId, index, listId, siteKey };
   switch (forced) {
     case "health":
       return { pathname: "/health", ...base };
+    case "config":
+      return { pathname: "/v1/config", ...base };
     case "analyze":
       return { pathname: "/v1/analyze", ...base };
     case "api":
@@ -1099,8 +1486,20 @@ function routeOf(url: URL): Route {
       return { pathname: "/v1/jobs", ...base };
     case "job_run":
       return { pathname: "/v1/jobs/run", ...base };
+    case "job_watch":
+      return { pathname: "/v1/jobs/watch", ...base };
     case "job":
       return { pathname: `/v1/jobs/${jobId}`, ...base };
+    case "job_results":
+      return { pathname: `/v1/jobs/${jobId}/results`, ...base };
+    case "job_result_item":
+      return { pathname: `/v1/jobs/${jobId}/results/${index}`, ...base };
+    case "job_pause":
+      return { pathname: `/v1/jobs/${jobId}/pause`, ...base };
+    case "job_resume":
+      return { pathname: `/v1/jobs/${jobId}/resume`, ...base };
+    case "job_cancel":
+      return { pathname: `/v1/jobs/${jobId}/cancel`, ...base };
     case "job_retry":
       return { pathname: `/v1/jobs/${jobId}/retry`, ...base };
     case "job_report":
@@ -1148,22 +1547,34 @@ export default {
         version: API_VERSION,
         web: "The batch interface is served at /.",
         endpoints: {
+          "GET /v1/config": "Public limits and model settings.",
           "POST /v1/analyze": "Analyse 1-5 websites now. Bearer token required.",
-          "POST /v1/jobs": "Queue 1-50 websites and collect the reports later.",
-          "GET /v1/jobs/:id": "Progress and reports for one batch.",
-          "POST /v1/jobs/:id/retry": "Queue the websites that are still missing.",
-          "GET /v1/jobs/:id/report.json": "Download the batch as report.json.",
+          "POST /v1/jobs": "Queue 1-1,000 websites and collect the reports later.",
+          "GET /v1/jobs/:id": "Light progress and counters for one batch.",
+          "GET /v1/jobs/:id/results": "Paginated compact summaries (?offset&limit&verdict).",
+          "GET /v1/jobs/:id/results/:index": "One full report by index.",
+          "POST /v1/jobs/:id/pause": "Pause a running or waiting batch.",
+          "POST /v1/jobs/:id/resume": "Resume a paused batch.",
+          "POST /v1/jobs/:id/cancel": "Cancel a batch and keep completed reports.",
+          "POST /v1/jobs/:id/retry": "Legacy mode: queue websites that are still missing.",
+          "GET /v1/jobs/:id/report.json": "Download the batch as gzipped report.json.",
+          "POST /v1/jobs/watch": "QStash 30-min watchdog endpoint.",
           "GET /v1/lists": "The permanent lists and their site counts.",
           "POST /v1/lists": "Create a list.",
-          "POST /v1/lists/import": "Copy a finished batch into one or more lists.",
+          "POST /v1/lists/import": "Copy a batch into one or more lists (chunked).",
           "POST /v1/lists/reports": "Import reports from a CLI report.json.",
           "GET /v1/lists/:id": "One list with a summary row per site.",
           "GET /v1/lists/:id/sites/:key": "One site: summary, report, run history.",
           "PATCH /v1/lists/:id/sites/:key": "Set outreach status, notes and tags.",
           "GET /v1/lists/:id/export.csv": "Download the list as CSV.",
-          "GET /health": "Key and configuration status.",
+          "GET /health": "Key, credit, project budget and queue status.",
         },
       });
+    }
+
+    if (pathname === "/v1/config") {
+      if (method !== "GET" && method !== "HEAD") return failure("Use GET /v1/config.", 405);
+      return handleConfig();
     }
 
     if (pathname === "/v1/analyze") {
@@ -1183,10 +1594,44 @@ export default {
       return handleRunJobItem(request);
     }
 
-    const match = /^\/v1\/jobs\/([^/]+)(\/retry|\/report\.json)?$/.exec(pathname);
+    if (pathname === "/v1/jobs/watch") {
+      if (method !== "POST") return failure("Use POST /v1/jobs/watch.", 405, { allow: "POST" });
+      return handleWatchJobs(request);
+    }
+
+    const jobResultItemMatch = /^\/v1\/jobs\/([^/]+)\/results\/([^/]+)$/.exec(pathname);
+    if (jobResultItemMatch) {
+      if (method !== "GET" && method !== "HEAD") {
+        return failure("Use GET /v1/jobs/:id/results/:index.", 405);
+      }
+      return handleJobResultItem(
+        decodeURIComponent(jobResultItemMatch[1]!),
+        decodeURIComponent(jobResultItemMatch[2]!),
+      );
+    }
+
+    const match = /^\/v1\/jobs\/([^/]+)(\/results|\/pause|\/resume|\/cancel|\/retry|\/report\.json)?$/.exec(pathname);
     if (match) {
       const id = decodeURIComponent(match[1]!);
       const suffix = match[2] ?? "";
+      if (suffix === "/results") {
+        if (method !== "GET" && method !== "HEAD") {
+          return failure("Use GET /v1/jobs/:id/results.", 405);
+        }
+        return handleJobResults(request, id);
+      }
+      if (suffix === "/pause") {
+        if (method !== "POST") return failure("Use POST /v1/jobs/:id/pause.", 405, { allow: "POST" });
+        return handlePauseJob(id);
+      }
+      if (suffix === "/resume") {
+        if (method !== "POST") return failure("Use POST /v1/jobs/:id/resume.", 405, { allow: "POST" });
+        return handleResumeJob(id);
+      }
+      if (suffix === "/cancel") {
+        if (method !== "POST") return failure("Use POST /v1/jobs/:id/cancel.", 405, { allow: "POST" });
+        return handleCancelJob(id);
+      }
       if (suffix === "/retry") {
         if (method !== "POST") return failure("Use POST /v1/jobs/:id/retry.", 405, { allow: "POST" });
         return handleRetryJob(id);
@@ -1195,7 +1640,7 @@ export default {
         if (method !== "GET" && method !== "HEAD") {
           return failure("Use GET /v1/jobs/:id/report.json.", 405);
         }
-        return handleJobReport(id);
+        return handleJobReport(request, id);
       }
       if (method !== "GET" && method !== "HEAD") {
         return failure("Use GET /v1/jobs/:id.", 405);

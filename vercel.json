@@ -25,6 +25,10 @@
       "destination": "/api?__route=api"
     },
     {
+      "source": "/v1/config",
+      "destination": "/api?__route=config"
+    },
+    {
       "source": "/v1/analyze",
       "destination": "/api?__route=analyze"
     },
@@ -35,6 +39,30 @@
     {
       "source": "/v1/jobs/run",
       "destination": "/api?__route=job_run"
+    },
+    {
+      "source": "/v1/jobs/watch",
+      "destination": "/api?__route=job_watch"
+    },
+    {
+      "source": "/v1/jobs/:id/results/:index",
+      "destination": "/api?__route=job_result_item&jobId=:id&index=:index"
+    },
+    {
+      "source": "/v1/jobs/:id/results",
+      "destination": "/api?__route=job_results&jobId=:id"
+    },
+    {
+      "source": "/v1/jobs/:id/pause",
+      "destination": "/api?__route=job_pause&jobId=:id"
+    },
+    {
+      "source": "/v1/jobs/:id/resume",
+      "destination": "/api?__route=job_resume&jobId=:id"
+    },
+    {
+      "source": "/v1/jobs/:id/cancel",
+      "destination": "/api?__route=job_cancel&jobId=:id"
     },
     {
       "source": "/v1/jobs/:id/retry",

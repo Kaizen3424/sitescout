@@ -184,6 +184,7 @@ export async function fetchWithKeys(url: string, opts: KeyedOptions): Promise<Re
   const maxKeys = Math.max(1, Math.min(opts.maxKeyAttempts ?? opts.pool.size, opts.pool.size));
   const tried = new Set<string>();
   let keysTried = 0;
+  let preparedInPass = false;
   let lastResponse: Response | null = null;
   let lastError: Error | null = null;
   let waited = 0;
@@ -198,14 +199,17 @@ export async function fetchWithKeys(url: string, opts: KeyedOptions): Promise<Re
       key = opts.pool.pick(tried);
     } catch {
       if (!opts.pool.hasAlive()) {
+        if (lastResponse && (lastResponse.status === 401 || lastResponse.status === 402 || lastResponse.status === 403)) {
+          return lastResponse;
+        }
         throw new FatalApiError(
           `All ${opts.pool.name} API keys are invalid or exhausted. Add more keys.`,
         );
       }
       const wait = opts.pool.msUntilReady();
       if (wait === null) throw new FatalApiError(`All ${opts.pool.name} API keys are unusable.`);
-      if (opts.whenExhausted === "fail") {
-        throw new KeyUnavailableError(`${opts.label}: every key is cooling down`, wait);
+      if (opts.whenExhausted === "fail" || !preparedInPass) {
+        throw new KeyUnavailableError(`${opts.label}: every key is unavailable`, Math.max(1_000, wait));
       }
       // Never plan to wait beyond what is left of the request budget.
       const waitCap = Math.min(maxKeyWait, timeLeft(opts.deadline));
@@ -219,6 +223,7 @@ export async function fetchWithKeys(url: string, opts: KeyedOptions): Promise<Re
         waited += wait + 1000;
       }
       tried.clear();
+      preparedInPass = false;
       lastResponse = null;
       continue;
     }
@@ -234,6 +239,7 @@ export async function fetchWithKeys(url: string, opts: KeyedOptions): Promise<Re
       console.warn(`${tag}: no room on this key right now - trying another key`);
       continue;
     }
+    preparedInPass = true;
     keysTried += 1;
 
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -264,7 +270,9 @@ export async function fetchWithKeys(url: string, opts: KeyedOptions): Promise<Re
       if (res.status === 401 || res.status === 402 || res.status === 403) {
         opts.pool.reportFailure(key, { fatal: true });
         console.warn(`${tag}: key rejected (${res.status}) - retiring and switching keys`);
-        await opts.discard?.(key, "failed");
+        await opts.discard?.(key, "failed", res);
+        // Broken/exhausted keys should not consume the 429-storm retry budget.
+        keysTried = Math.max(0, keysTried - 1);
         break;
       }
 
@@ -296,7 +304,7 @@ export async function fetchWithKeys(url: string, opts: KeyedOptions): Promise<Re
       await sleep(wait, opts.signal, opts.deadline);
     }
 
-    if (keysTried >= maxKeys) {
+    if (keysTried >= maxKeys || tried.size >= opts.pool.size) {
       // Hand the last answer back: a 429 here is the caller's signal that the
       // quota ran out, and it knows how to defer the work.
       if (lastResponse) return lastResponse;

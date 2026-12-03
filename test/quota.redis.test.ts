@@ -212,3 +212,49 @@ test("redis: the health report hides the keys themselves", { skip }, async (t) =
   assert.equal(report.keys[0]!.tokensUsed, 500);
   assert.equal(report.keys[1]!.tokensUsed, 0);
 });
+
+test("redis: reservePair, commitPair, releasePair, dailyCooldown and clustered 429s execute cleanly in Redis", { skip }, async (t) => {
+  const prefix = newPrefix("pair");
+  const book = newBook(prefix);
+  const scopeA = keyHash("pair-key-a");
+  const scopeB = keyHash("pair-key-b");
+  t.after(async () => {
+    await book.reset(scopeA);
+    await book.reset(scopeB);
+    await book.reset(GLOBAL_SCOPE);
+    await redis!.del(`${prefix}:429s`, `${prefix}:suspect`);
+  });
+
+  // 1. reservePair + commitPair
+  const pair1 = await book.reservePair(scopeA, 600, { tokens: 1_500, requests: 20 });
+  assert.equal(pair1.allowed, true);
+  assert.equal(pair1.project.tokensUsed, 600);
+  assert.equal(pair1.global.tokensUsed, 600);
+  await book.commitPair(pair1.project, pair1.global, 250);
+  assert.equal((await book.snapshot(scopeA)).tokensUsed, 250);
+  assert.equal((await book.snapshot(GLOBAL_SCOPE)).tokensUsed, 250);
+
+  // 2. reservePair + releasePair refunds completely
+  const pair2 = await book.reservePair(scopeA, 500, { tokens: 1_500, requests: 20 });
+  assert.equal(pair2.allowed, true);
+  await book.releasePair(pair2.project, pair2.global);
+  assert.equal((await book.snapshot(scopeA)).tokensUsed, 250);
+  assert.equal((await book.snapshot(GLOBAL_SCOPE)).requestsUsed, 1);
+
+  // 3. setDailyCooldown blocks reservePair with limitScope "day"
+  const tomorrow = Date.now() + 3_600_000;
+  await book.setDailyCooldown(scopeB, tomorrow);
+  assert.ok((await book.dailyCooldownRemaining(scopeB)) > 3_500_000);
+  const dayBlocked = await book.reservePair(scopeB, 100, { tokens: 1_500, requests: 20 });
+  assert.equal(dayBlocked.allowed, false);
+  assert.equal(dayBlocked.limitScope, "day");
+
+  // 4. Clustered 429s within 30s group keys in real Redis
+  const g1 = await book.record429AndDetectCluster(scopeA, Date.now(), 30_000);
+  assert.equal(g1, null);
+  const g2 = await book.record429AndDetectCluster(scopeB, Date.now() + 1_000, 30_000);
+  assert.ok(g2, "second 429 within 30s should form a suspected shared group");
+  const groups = await book.getSuspectedGroups();
+  assert.equal(groups[scopeA], g2);
+  assert.equal(groups[scopeB], g2);
+});

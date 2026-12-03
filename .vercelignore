@@ -15,3 +15,5 @@ node_modules/
 # Unrelated folders
 Webshops/
 .pytest_cache/
+urls_work/
+plan/

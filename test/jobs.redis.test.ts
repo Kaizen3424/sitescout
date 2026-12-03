@@ -65,12 +65,15 @@ const skip = url && token ? false : "no Upstash Redis credentials available";
 const redis = url && token ? new Redis({ url, token, automaticDeserialization: false }) : null;
 
 const CONFIG: JobConfig = {
-  maxUrls: 50,
+  engine: "legacy",
+  maxUrls: 1000,
   ttlSeconds: 120,
   origin: "http://127.0.0.1:3000",
   concurrency: 5,
+  chunkConcurrency: 4,
+  chunkDeadlineMs: 240_000,
   jobsPerHourPerIp: 8,
-  dailyUrlBudget: 500,
+  dailyUrlBudget: 0,
   inline: false,
   // Filled in so the type matches; these tests never publish anything.
   qstash: { baseUrl: "https://qstash.upstash.io", token: "test-token" },
@@ -80,7 +83,20 @@ const CONFIG: JobConfig = {
 /** Removes every key a test job can create. */
 async function dropJob(id: string): Promise<void> {
   if (!redis) return;
-  await redis.del(`ss:job:${id}`, `ss:job:${id}:r`, `ss:job:${id}:a`, `ss:job:${id}:w`);
+  await redis.del(
+    `ss:job:${id}`,
+    `ss:job:${id}:u`,
+    `ss:job:${id}:q`,
+    `ss:job:${id}:p`,
+    `ss:job:${id}:r`,
+    `ss:job:${id}:s`,
+    `ss:job:${id}:c`,
+    `ss:job:${id}:a`,
+    `ss:job:${id}:w`,
+    `ss:job:${id}:log`,
+    `ss:job:${id}:kick`,
+  );
+  await redis.zrem("ss:jobs:active", id);
   for (let index = 0; index < 5; index += 1) {
     await redis.del(`ss:job:${id}:claim:${index}`);
   }
@@ -156,20 +172,21 @@ test("redis jobs: the last report completes the batch and clears the wait", { sk
   await markWaiting(job.id, 1, Date.now() + 30_000, CONFIG.ttlSeconds);
 
   const first = await saveReport(job.id, 0, report(urls[0]!), CONFIG);
-  assert.deepEqual(first, { done: 1, total: 2, complete: false });
+  assert.deepEqual({ done: first.done, total: first.total, complete: first.complete }, { done: 1, total: 2, complete: false });
 
   const view = await readJob(job.id, CONFIG);
   assert.equal(view!.done, 1);
   assert.equal(view!.waiting, 1, "the other URL is still waiting");
 
   const last = await saveReport(job.id, 1, report(urls[1]!), CONFIG);
-  assert.deepEqual(last, { done: 2, total: 2, complete: true });
+  assert.deepEqual({ done: last.done, total: last.total, complete: last.complete }, { done: 2, total: 2, complete: true });
 
   const done = await readJob(job.id, CONFIG);
   assert.equal(done!.status, "completed");
   assert.equal(done!.waiting, 0, "finishing a URL clears its waiting entry");
   assert.equal(done!.canRetry, false);
-  assert.equal(done!.results.length, 2);
+  assert.equal(done!.done, 2);
+  assert.equal("results" in done!, false, "light progress omits results array");
 });
 
 test("redis jobs: a batch whose first report is old is not stuck while another waits", {

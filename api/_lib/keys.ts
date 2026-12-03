@@ -65,6 +65,13 @@ export class KeyPool {
     st.cooldownUntil = 0;
   }
 
+  /** Resets in-memory failure/dead flags (used on manual job Resume). */
+  resetStates(): void {
+    for (const key of this.keys) {
+      this.state.set(key, { fails: 0, cooldownUntil: 0, dead: false });
+    }
+  }
+
   /** 429: rate-limit windows are usually about a minute, so no exponential growth. */
   reportRateLimited(key: string, cooldownMs = 60_000): void {
     const st = this.state.get(key);

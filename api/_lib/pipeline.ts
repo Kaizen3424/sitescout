@@ -3,6 +3,7 @@
  * Mirrors the Python CLI's `analyze()`, without any image resizing.
  */
 import { createHash } from "node:crypto";
+import type { FirecrawlCredits } from "./credits.js";
 import { runDecisions } from "./decisions.js";
 import type { Settings } from "./env.js";
 import { CaptureError, DecisionError, InvalidUrlError, SiteScoutError } from "./errors.js";
@@ -21,6 +22,7 @@ export interface AnalyzeOptions {
   signal?: AbortSignal;
   /** Absolute Date.now() timestamp for the whole HTTP request. */
   deadline: number;
+  whenExhausted?: "wait" | "fail";
 }
 
 export interface AnalyzeDeps {
@@ -28,6 +30,7 @@ export interface AnalyzeDeps {
   firecrawl: KeyPool;
   gemini: KeyPool;
   quota: QuotaGuard;
+  credits?: FirecrawlCredits;
 }
 
 export async function analyzeUrl(
@@ -46,6 +49,8 @@ export async function analyzeUrl(
     capture = await captureSite(url, settings, deps.firecrawl, opts.fresh, {
       signal: opts.signal,
       deadline: opts.deadline,
+      credits: deps.credits,
+      whenExhausted: opts.whenExhausted,
     });
   } catch (err) {
     if (!(err instanceof CaptureError)) throw err;
