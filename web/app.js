@@ -758,7 +758,7 @@ function renderJob(job) {
   $("job-pause").hidden = !job.canPause;
   $("job-resume").hidden = !job.canResume;
   $("job-cancel").hidden = !job.canCancel;
-  $("job-danger-slot").hidden = !job.canCancel;
+  $("job-danger-slot").hidden = false;
   $("job-add-list").hidden = !(Number(job.done) > 0);
 
   renderProgress(job);
@@ -1808,6 +1808,30 @@ function cancelCurrentJob() {
       if (state.jobId === jobId && res.data?.job) renderJob(res.data.job);
       stopPolling();
       stopCountdownLoop();
+    },
+  });
+}
+
+function deleteCurrentJob() {
+  if (!state.jobId) return;
+  const jobId = state.jobId;
+  const running = state.job && state.job.status !== "completed";
+  confirmAction({
+    title: "Delete batch",
+    message: running
+      ? "Stop this batch and permanently delete it and its reports? This cannot be undone. Copies already added to a list stay."
+      : "Permanently delete this batch and all its reports? This cannot be undone. Copies already added to a list stay.",
+    label: "Delete batch",
+    run: async () => {
+      const res = await api(`/v1/jobs/${encodeURIComponent(jobId)}`, { method: "DELETE" });
+      if (!res.ok) {
+        modalError(apiErrorMessage(res, "Could not delete this batch."));
+        return false;
+      }
+      stopPolling();
+      stopCountdownLoop();
+      recentJobs = recentJobs.filter((entry) => entry.id !== jobId);
+      goHome();
     },
   });
 }
@@ -3751,6 +3775,7 @@ $("job-pause").addEventListener("click", pauseCurrentJob);
 $("job-resume").addEventListener("click", resumeCurrentJob);
 $("banner-resume").addEventListener("click", resumeCurrentJob);
 $("job-cancel").addEventListener("click", cancelCurrentJob);
+$("job-delete").addEventListener("click", deleteCurrentJob);
 $("copy-link").addEventListener("click", () => {
   if (state.jobId) copyTextWithFeedback(`${location.origin}/j/${state.jobId}`, $("copy-link"), "Copy link");
 });

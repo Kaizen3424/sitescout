@@ -1308,6 +1308,11 @@ export class ListStore {
     await this.writeJob(job);
   }
 
+  /** Removes a deleted batch from the "Add batch" picker. */
+  async removeJob(jobId: string): Promise<void> {
+    await this.redis.hdel(this.jobsKey(), jobId);
+  }
+
   async readJobs(): Promise<JobRecord[]> {
     const raw = toRecord(await this.redis.hgetall(this.jobsKey()));
     const jobs: JobRecord[] = [];

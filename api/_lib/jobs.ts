@@ -275,6 +275,7 @@ export const countersKey = (id: string): string => `ss:job:${id}:c`;
 export const attemptsKey = (id: string): string => `ss:job:${id}:a`;
 export const logKey = (id: string): string => `ss:job:${id}:log`;
 export const kickLockKey = (id: string): string => `ss:job:${id}:kick`;
+export const deletedKey = (id: string): string => `ss:job:${id}:deleted`;
 export const activeJobsKey = (): string => "ss:jobs:active";
 export const workerLeaseKey = (): string => "ss:worker:lease";
 const claimKey = (id: string, index: number): string => `ss:job:${id}:claim:${index}`;
@@ -539,6 +540,38 @@ export async function readMeta(id: string): Promise<JobMeta | null> {
     return asMeta(id, updated);
   }
   return asMeta(id, raw);
+}
+
+/** How long the `:deleted` marker outlives the keys it protects. */
+const DELETED_MARKER_SECONDS = 5 * 60;
+
+/**
+ * Permanently removes a batch after it has been stopped.
+ *
+ * The short-lived `:deleted` marker stops a chunk that is already running from
+ * recreating the metadata with a heartbeat after the delete. The marker expires
+ * on its own; every real key is gone immediately. Lists keep their own copies,
+ * so importing a batch into a list is unaffected.
+ */
+export async function purgeJob(id: string): Promise<void> {
+  const redis = getRedis();
+  await redis.set(deletedKey(id), "1", { ex: DELETED_MARKER_SECONDS });
+  const p = redis.pipeline();
+  p.del(
+    metaKey(id),
+    urlsKey(id),
+    queueKey(id),
+    inFlightKey(id),
+    waitingKey(id),
+    resultsKey(id),
+    summariesKey(id),
+    countersKey(id),
+    attemptsKey(id),
+    logKey(id),
+    kickLockKey(id),
+  );
+  p.zrem(activeJobsKey(), id);
+  await p.exec();
 }
 
 /** Reads a single URL from `:u` without loading the entire batch. */

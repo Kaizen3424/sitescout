@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import api from "../api/index.js";
-import { createJob, resetJobConfig, saveReport, type JobConfig } from "../api/_lib/jobs.js";
+import { createJob, readMeta, resetJobConfig, saveReport, type JobConfig } from "../api/_lib/jobs.js";
+import { touchJobHeartbeat } from "../api/_lib/jobqueue.js";
 import { getListStore, resetListSettings, resetListStore } from "../api/_lib/lists.js";
 import { setRedisForTest } from "../api/_lib/redis.js";
 import { baseReport } from "../api/_lib/report.js";
@@ -290,4 +291,60 @@ test("GET /v1/jobs lists the newest registered batches and skips expired ones", 
 
   const bad = await call("/v1/jobs?limit=0");
   assert.equal(bad.status, 400);
+});
+
+test("DELETE /v1/jobs/:id deletes the batch, its reports and its picker entry", async (t) => {
+  const saved = { ...process.env };
+  const db = new FakeRedis();
+  setRedisForTest(db.asRedis());
+
+  process.env.UPSTASH_REDIS_REST_URL = "https://fake.upstash.io";
+  process.env.UPSTASH_REDIS_REST_TOKEN = "fake-token";
+  process.env.QSTASH_TOKEN = "qstash-tok";
+  process.env.QSTASH_CURRENT_SIGNING_KEY = "sig_cur";
+  process.env.QSTASH_NEXT_SIGNING_KEY = "sig_next";
+  process.env.SITESCOUT_PUBLIC_ORIGIN = "https://sitescout.test";
+  delete process.env.SITESCOUT_LIST_KEY;
+  resetJobConfig();
+  resetRuntime();
+  resetListSettings();
+  resetListStore();
+
+  t.after(() => {
+    process.env = saved;
+    setRedisForTest(null);
+    resetJobConfig();
+    resetRuntime();
+    resetListSettings();
+    resetListStore();
+  });
+
+  const job = await createJob(["https://delete-me.example"], false, TEST_CONFIG);
+  await saveReport(job.id, 0, makeReport(0, "REACH_OUT"), TEST_CONFIG);
+  const store = getListStore();
+  await store.registerJob({
+    id: job.id,
+    createdAt: job.createdAt,
+    total: job.total,
+    firstUrl: job.firstUrl,
+  });
+
+  const removed = await call(`/v1/jobs/${job.id}`, { method: "DELETE" });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.data?.deleted, job.id);
+
+  const gone = await call(`/v1/jobs/${job.id}`);
+  assert.equal(gone.status, 404);
+  const report = await call(`/v1/jobs/${job.id}/report.json`);
+  assert.equal(report.status, 404);
+  const listed = await call("/v1/jobs");
+  assert.equal((listed.data?.jobs as unknown[]).length, 0);
+  assert.equal((await store.readJobs()).length, 0);
+
+  // A chunk that was already running must not recreate the metadata.
+  await touchJobHeartbeat(job.id, TEST_CONFIG.ttlSeconds);
+  assert.equal(await readMeta(job.id), null);
+
+  const again = await call(`/v1/jobs/${job.id}`, { method: "DELETE" });
+  assert.equal(again.status, 404);
 });

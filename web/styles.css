@@ -937,6 +937,9 @@ a:hover {
 }
 
 .action-danger-slot {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
   padding-left: 0.65rem;
   border-left: 1px solid var(--n-4);
 }
@@ -961,6 +964,9 @@ a:hover {
     flex: 1 1 100%;
   }
   .action-danger-slot {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
     padding-left: 0;
     padding-top: 0.45rem;
     border-left: 0;

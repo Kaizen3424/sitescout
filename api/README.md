@@ -187,6 +187,20 @@ when a job appears stalled or past its wake time.
 
 `status` is `queued`, `running`, `waiting`, `paused`, `completed`, `cancelled`, or `failed`. `404` once the batch expires after its 30-day TTL.
 
+### `DELETE /v1/jobs/:id`
+
+No auth. Permanently deletes a batch and its reports. A queued, running, waiting or
+paused batch is cancelled first. The batch disappears from the shared home-page rail
+and its link returns `404`. Reports already copied into a list stay there. This cannot
+be undone.
+
+```json
+{ "ok": true, "deleted": "Rw5c_3o4j3geFU741_nl0A" }
+```
+
+A short-lived `ss:job:<id>:deleted` marker (5 minutes) keeps a chunk that is already
+running from recreating the metadata after the delete.
+
 ### `GET /v1/jobs/:id/results` and `GET /v1/jobs/:id/results/:index`
 
 No auth. Paginated compact summaries (`?offset=0&limit=50&verdict=...`, sorted by submission index `0..total-1`, omitting heavy raw detail payloads) and on-demand single-report inspection (`GET /v1/jobs/:id/results/:index`).

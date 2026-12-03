@@ -15,6 +15,7 @@ import {
   loadJobConfig,
   publicJobLimits,
   publishChunk,
+  purgeJob,
   readJob,
   readJobResultItem,
   readJobResultsPage,
@@ -859,6 +860,39 @@ async function handleCancelJob(jobId: string): Promise<Response> {
   }
 }
 
+async function handleDeleteJob(jobId: string): Promise<Response> {
+  try {
+    const config = loadJobConfig();
+    if (!isValidJobId(jobId)) return failure("Unknown batch.", 404);
+    const meta = await readMeta(jobId);
+    if (!meta) return failure("This batch has expired or does not exist.", 404);
+
+    // Stop the batch first so no new work starts while its keys are removed.
+    if (
+      meta.status === "queued" ||
+      meta.status === "running" ||
+      meta.status === "waiting" ||
+      meta.status === "paused"
+    ) {
+      await cancelJob(jobId, config);
+    }
+    await purgeJob(jobId);
+
+    try {
+      await getListStore().removeJob(jobId);
+    } catch (err) {
+      console.warn(
+        `could not unregister the deleted batch: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+    return json({ ok: true, deleted: jobId });
+  } catch (err) {
+    return serverError(err);
+  }
+}
+
 async function handleRetryJob(jobId: string): Promise<Response> {
   try {
     const config = loadJobConfig();
@@ -1601,6 +1635,7 @@ export default {
           "GET /v1/jobs": "The newest batches (?limit=1-50) with live progress.",
           "POST /v1/jobs": "Queue 1-1,000 websites and collect the reports later.",
           "GET /v1/jobs/:id": "Light progress and counters for one batch.",
+          "DELETE /v1/jobs/:id": "Permanently delete a batch and its reports.",
           "GET /v1/jobs/:id/results": "Paginated compact summaries (?offset&limit&verdict).",
           "GET /v1/jobs/:id/results/:index": "One full report by index.",
           "POST /v1/jobs/:id/pause": "Pause a running or waiting batch.",
@@ -1693,8 +1728,9 @@ export default {
         }
         return handleJobReport(request, id);
       }
+      if (method === "DELETE") return handleDeleteJob(id);
       if (method !== "GET" && method !== "HEAD") {
-        return failure("Use GET /v1/jobs/:id.", 405);
+        return failure("Use GET or DELETE on /v1/jobs/:id.", 405, { allow: "GET, DELETE" });
       }
       return handleGetJob(id);
     }

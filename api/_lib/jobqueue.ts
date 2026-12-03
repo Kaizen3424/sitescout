@@ -14,6 +14,7 @@ import {
   activeJobsKey,
   attemptsKey,
   countersKey,
+  deletedKey,
   inFlightKey,
   kickLockKey,
   logKey,
@@ -39,6 +40,11 @@ export const ITEM_LEASE_MS = 120_000;
 export const STALE_HEARTBEAT_MS = 6 * 60_000;
 export const KICK_LOCK_MS = 60_000;
 export const MAX_QSTASH_DELAY_SECONDS = 7 * 86_400;
+
+/** A just-deleted batch must not be resurrected by an in-flight chunk. */
+async function isDeleted(jobId: string): Promise<boolean> {
+  return (await getRedis().get(deletedKey(jobId))) !== null;
+}
 
 export const CLAIM_NEXT_SCRIPT = `
 local status = redis.call('HGET', KEYS[1], 'status')
@@ -291,6 +297,7 @@ export async function appendJobLog(
   ttlSeconds: number,
   nowMs = Date.now(),
 ): Promise<void> {
+  if (await isDeleted(jobId)) return;
   const redis = getRedis();
   const entry = JSON.stringify({ at: new Date(nowMs).toISOString(), ...event });
   const p = redis.pipeline();
@@ -305,6 +312,7 @@ export async function touchJobHeartbeat(
   ttlSeconds: number,
   opts: { incrementChunk?: boolean; nowMs?: number } = {},
 ): Promise<void> {
+  if (await isDeleted(jobId)) return;
   const redis = getRedis();
   const nowIso = new Date(opts.nowMs ?? Date.now()).toISOString();
   const p = redis.pipeline();
@@ -323,6 +331,7 @@ export async function markJobWaiting(
   config: JobConfig,
   nowMs = Date.now(),
 ): Promise<void> {
+  if (await isDeleted(jobId)) return;
   const redis = getRedis();
   const wakeIso = new Date(nextWakeAtMs).toISOString();
   const nowIso = new Date(nowMs).toISOString();
