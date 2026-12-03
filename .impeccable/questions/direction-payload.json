@@ -1,0 +1,189 @@
+{
+  "title": "Choose the visual world for SiteScout",
+  "question": "The seed assigned Field-Survey Accession Ledger for SiteScout's daytime triage workbench. Keep it, choose an alternate, steer, or re-roll.",
+  "options": [
+    {
+      "id": "assigned",
+      "label": "Field-Survey Accession Ledger",
+      "kicker": "THE ROLL",
+      "lineage": "Museum specimen catalogs & botanical field-survey ledgers",
+      "thesis": "Treats every scanned business site as a cataloged specimen with unmistakable verdict stamps, visual/need gauges, and a pinned outreach dossier.",
+      "palette": ["#f3f5f1", "#ffffff", "#13221a", "#b4432a", "#1d6b4a", "#8f6212"],
+      "materials": ["sage-chalk stock", "porcelain index sheet", "1px specimen hairlines", "stamped ink verdicts"],
+      "viewport": "Full-width top batch rail with sticky clickable verdict filters; scannable domain ledger on the left and slide-over/split inspector dossier on the right; card stack + sheet on mobile.",
+      "risk": "Can feel archival or stiff unless outreach CTAs, lead filters, and active batch pulse stay crisp and energetic.",
+      "raised": [
+        { "from": "challenger-exposure", "raise": "Locked to a strict stepped neutral ink-to-chalk tonal ramp with zero ad-hoc intermediate grays." },
+        { "from": "challenger-vertical", "raise": "Instant keyboard J/K and Next/Prev inspector stepping with preloaded neighboring details." },
+        { "from": "challenger-terminal", "raise": "Single sticky progress and verdict control strip eliminating the 4 repeated cooldown banners." },
+        { "from": "challenger-timetable", "raise": "Crisp tabular rhythm paired with unambiguous hollow/filled inspected and selected state marks." }
+      ],
+      "wireframe": {
+        "cols": 12,
+        "rows": 10,
+        "regions": [
+          { "label": "top workspace + batch strip", "x": 0, "y": 0, "w": 12, "h": 1 },
+          { "label": "verdict tabs & filters", "x": 0, "y": 1, "w": 7, "h": 1, "accent": true },
+          { "label": "specimen lead ledger", "x": 0, "y": 2, "w": 7, "h": 8 },
+          { "label": "pinned outreach dossier", "x": 7, "y": 1, "w": 5, "h": 9, "accent": true }
+        ]
+      },
+      "comp": ".impeccable/mocks/decision/assigned.webp"
+    },
+    {
+      "id": "model-pick",
+      "label": "Swiss Print-Room Proof Sheet",
+      "kicker": "IMPECCABLE’S PICK",
+      "lineage": "International Typographic Style proof sheets & studio production desks",
+      "thesis": "An edge-to-edge daylight proofing workbench organized purely by 1px razor rules, cobalt proofreader marks, and tight tabular telemetry.",
+      "palette": ["#f7f7f4", "#ffffff", "#111318", "#1b4dff", "#166534", "#b45309"],
+      "materials": ["cool alabaster ground", "1px hairline dividers", "cobalt action ink", "tabular sans numerals"],
+      "viewport": "Full-bleed workspace eliminating floating slab boxes: edge-to-edge batch header, verdict tab bar, left proof table, right cobalt-accented inspector drawer.",
+      "risk": "Familiar daylight European studio tool aesthetic; relies on typographic discipline rather than atmospheric color.",
+      "wireframe": {
+        "cols": 12,
+        "rows": 10,
+        "regions": [
+          { "label": "masthead + batch controls", "x": 0, "y": 0, "w": 12, "h": 1 },
+          { "label": "verdict tabs + sort rail", "x": 0, "y": 1, "w": 12, "h": 1 },
+          { "label": "edge-to-edge lead table", "x": 0, "y": 2, "w": 7, "h": 8 },
+          { "label": "slide-in report inspector", "x": 7, "y": 2, "w": 5, "h": 8, "accent": true }
+        ]
+      },
+      "comp": ".impeccable/mocks/decision/model-pick.webp"
+    },
+    {
+      "id": "challenger-console",
+      "label": "Dark-First Developer Console",
+      "verdict": "competitive",
+      "lineage": "Graphite engineering consoles & persistent split-pane telemetry tools",
+      "thesis": "An anodized graphite surface tiled with hairline 1px panes where state accents stand out effortlessly and destructive actions stay isolated.",
+      "palette": ["#111317", "#181b21", "#e6eaf2", "#38bdf8", "#34d399", "#f87171"],
+      "materials": ["matte graphite panels", "1px hairline seams", "syntax status indicators", "tabular mono telemetry"],
+      "viewport": "Tiled persistent workspace panes separated by 1px seams, syntax-colored verdict indicators, and quarantined Cancel/Delete controls.",
+      "case": "Holds high product clarity via persistent panel tiling and misclick-safe isolation; trails slightly on daytime editorial warmth for pitching local businesses.",
+      "risk": "Dark console aesthetic can feel like server monitoring software rather than a client-redesign studio tool.",
+      "wireframe": {
+        "cols": 12,
+        "rows": 10,
+        "regions": [
+          { "label": "command header + batch pulse", "x": 0, "y": 0, "w": 12, "h": 1 },
+          { "label": "verdict & queue summary", "x": 0, "y": 1, "w": 3, "h": 9 },
+          { "label": "lead index pane", "x": 3, "y": 1, "w": 5, "h": 9, "accent": true },
+          { "label": "report inspector pane", "x": 8, "y": 1, "w": 4, "h": 9 }
+        ]
+      },
+      "hero": "https://impeccable.style/worlds/cards/digital-design-canon-dark-first-developer-console-hero.webp",
+      "board": "https://impeccable.style/worlds/cards/digital-design-canon-dark-first-developer-console.webp",
+      "comp": ".impeccable/mocks/decision/challenger-console.webp"
+    },
+    {
+      "id": "challenger-lexicon",
+      "label": "Lexicon Shoulder & Plate",
+      "verdict": "competitive",
+      "lineage": "Archival encyclopedic spreads & shoulder-indexed reference editions",
+      "thesis": "Pairs a disciplined reading measure of scanned sites with an outer shoulder index tracking page span and framed report plates.",
+      "palette": ["#fbf8f1", "#f3ede0", "#171412", "#c23b22", "#1c6b48", "#21468b"],
+      "materials": ["uncoated cream stock", "1px engraving rules", "shoulder range index", "bordered score plates"],
+      "viewport": "Head rule displaying the visible batch span, readable central domain column, and persistent shoulder housing score plates and outreach draft.",
+      "case": "Strong craft character and effortless navigation over 1,000 paged entries; trails narrowly on dense SaaS-style multi-filter utility.",
+      "risk": "Editorial spreads require firm tightening on phones so margin chrome never squeezes domain names.",
+      "wireframe": {
+        "cols": 12,
+        "rows": 10,
+        "regions": [
+          { "label": "edition guide rule (1–50 of 1,000)", "x": 0, "y": 0, "w": 12, "h": 1 },
+          { "label": "shoulder index", "x": 0, "y": 1, "w": 2, "h": 9 },
+          { "label": "domain column", "x": 2, "y": 1, "w": 5, "h": 9 },
+          { "label": "bordered report plate", "x": 7, "y": 1, "w": 5, "h": 9, "accent": true }
+        ]
+      },
+      "hero": "https://impeccable.style/worlds/cards/rw-lexicon-shoulder-and-plate-hero.webp",
+      "board": "https://impeccable.style/worlds/cards/rw-lexicon-shoulder-and-plate.webp",
+      "comp": ".impeccable/mocks/decision/challenger-lexicon.webp"
+    },
+    {
+      "id": "challenger-exposure",
+      "label": "Exposure Record Zone Sheets",
+      "verdict": "declined",
+      "lineage": "Darkroom printer exposure cards & translucent tracing overlays",
+      "thesis": "Stacked translucent zone sheets with cross-hatched conflict zones.",
+      "palette": ["#161618", "#e5e5e8", "#e11d74", "#71717a"],
+      "materials": ["backlit zone ramp", "tracing overlay", "dichroic magenta", "hatched ink rules"],
+      "viewport": "Angled overlapping translucent zone sheets across an eleven-step ramp.",
+      "case": "Fuses poorly: darkroom metaphors and cross-hatching obstruct 1,000-URL scanning.",
+      "kept": "Disciplined 11-step neutral ramp without ad-hoc intermediate grays.",
+      "risk": "High visual novelty at the expense of spreadsheet triage speed.",
+      "hero": "https://impeccable.style/worlds/cards/operate-b-exposure-record-zone-sheets-hero.webp"
+    },
+    {
+      "id": "challenger-vertical",
+      "label": "Vertical Full-Bleed Feed",
+      "verdict": "declined",
+      "lineage": "Single-item snap feeds & right-rail action glyphs",
+      "thesis": "One scanned website occupies the full viewport with one-flick paging.",
+      "palette": ["#0b0c0e", "#ffffff", "#22c55e"],
+      "materials": ["full-bleed surface", "bottom gradient scrim", "rail action glyphs"],
+      "viewport": "One domain fills the viewport at a time with stacked action glyphs.",
+      "case": "Loses both axes for desktop 1,000-URL triage, though mobile stepping inspired keyboard navigation.",
+      "kept": "Preloaded neighboring report stepping inside the inspector drawer.",
+      "risk": "Impossible to compare or filter dozens of prospects at once.",
+      "hero": "https://impeccable.style/worlds/cards/pop-culture-shelf-vertical-video-feed-surface-hero.webp"
+    },
+    {
+      "id": "challenger-terminal",
+      "label": "Terminal Yellow Wayfinding",
+      "verdict": "declined",
+      "lineage": "Airport concourse departure & gate wayfinding signage",
+      "thesis": "Saturated signal yellow overhead decision bands routing batch triage.",
+      "palette": ["#ffd500", "#111111", "#ffffff"],
+      "materials": ["schiphol yellow panels", "black humanist sans", "edge-locked arrows"],
+      "viewport": "Sticky yellow junction bands above split-flap result rows.",
+      "case": "Loses on desktop reading comfort: continuous full-yellow planes fatigue long triage sessions.",
+      "kept": "Single sticky decision and progress band consolidating duplicate alerts.",
+      "risk": "Signal glare dominates the outreach data itself.",
+      "hero": "https://impeccable.style/worlds/cards/wayfinding-cartography-signage-terminal-yellow-wayfinding-hero.webp"
+    },
+    {
+      "id": "challenger-timetable",
+      "label": "Timetable Slide Rack",
+      "verdict": "declined",
+      "lineage": "Raked glass-slide pocket airline timetables on goldenrod stock",
+      "thesis": "11-degree raked slide bands set at one locked type size.",
+      "palette": ["#e6c24a", "#1c1f24", "#fbf8ee", "#c8372d"],
+      "materials": ["lit goldenrod bed", "tinted glass slides", "one-size condensed type"],
+      "viewport": "Lateral rack of raked timetable bands tracking position.",
+      "case": "Skewed geometry wastes precious table width and lowers mobile legibility.",
+      "kept": "Unambiguous solid-vs-hollow inspected and selected state ticks.",
+      "risk": "11-degree tilt conflicts directly with dense multi-column URL scanning.",
+      "hero": "https://impeccable.style/worlds/cards/rw-timetable-slide-rack-hero.webp"
+    }
+  ],
+  "reroll": {
+    "registers": ["safer", "bolder"]
+  },
+  "buildPath": {
+    "value": "code",
+    "toggle": false
+  },
+  "canon": true,
+  "canonCard": {
+    "label": "Modern Clean SaaS Table",
+    "thesis": "Neutral crisp white data table, slide-over drawer, and restrained indigo primary accent (Linear / Airtable register).",
+    "palette": ["#f8fafc", "#ffffff", "#0f172a", "#4f46e5", "#15803d", "#b45309"],
+    "materials": ["neutral slate surface", "crisp 1px table rules", "system UI sans", "pill status badges"],
+    "viewport": "Standard top bar, full-width filterable table, and right-side slide-over inspector drawer.",
+    "risk": "Completely familiar and predictable SaaS utility appearance.",
+    "wireframe": {
+      "cols": 12,
+      "rows": 10,
+      "regions": [
+        { "label": "top app bar", "x": 0, "y": 0, "w": 12, "h": 1 },
+        { "label": "verdict tabs & toolbar", "x": 0, "y": 1, "w": 12, "h": 1 },
+        { "label": "lead table", "x": 0, "y": 2, "w": 8, "h": 8 },
+        { "label": "slide-over drawer", "x": 8, "y": 2, "w": 4, "h": 8, "accent": true }
+      ]
+    }
+  },
+  "steer": true
+}

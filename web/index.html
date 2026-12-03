@@ -3,338 +3,453 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>SiteScout — find sites worth a redesign</title>
+    <title>SiteScout — Redesign Prospecting Workbench</title>
     <meta
       name="description"
-      content="Check up to 1,000 business websites at once and see which ones are worth pitching a redesign to. Batch keeps running when you close the tab."
+      content="Evaluate up to 1,000 business websites at once, inspect design scores and contact routes, and organize outreach lists."
     />
-    <meta name="theme-color" content="#f4f1ea" />
+    <meta name="theme-color" content="#f3f5f1" />
     <link
       rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23191713'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%23f4f1ea' stroke-width='2'/%3E%3Cpath d='M16 5v5M16 22v5M5 16h5M22 16h5' stroke='%23a4402a' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2313221a'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%23f3f5f1' stroke-width='2'/%3E%3Cpath d='M16 5v5M16 22v5M5 16h5M22 16h5' stroke='%23a93b22' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E"
     />
+    <link rel="preload" href="/web/fonts/public-sans-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/web/styles.css" />
   </head>
   <body data-view="home">
-    <a class="skip" href="#main">Skip to content</a>
+    <a class="skip-link" href="#main">Skip to content</a>
 
-    <header class="masthead">
-      <div class="wrap masthead-inner">
-        <a class="brand" href="/" data-home aria-label="SiteScout home">
-          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-            <circle cx="16" cy="16" r="7.5" fill="none" stroke="currentColor" stroke-width="2" />
-            <path
-              d="M16 3.5v5M16 23.5v5M3.5 16h5M23.5 16h5"
-              stroke="#a4402a"
-              stroke-width="2.2"
-              stroke-linecap="round"
-            />
-          </svg>
-          <span>SiteScout</span>
-        </a>
-        <nav class="masthead-nav" aria-label="Main">
-          <a href="/" data-home data-nav="home">Batches</a>
-          <a href="/lists" data-lists data-nav="lists">Lists</a>
-        </nav>
-        <p class="masthead-note">Find local websites worth pitching a redesign to.</p>
+    <header class="topbar" id="topbar">
+      <div class="shell topbar-inner">
+        <div class="topbar-left">
+          <a class="brand" href="/" data-home aria-label="SiteScout home">
+            <svg class="brand-mark" viewBox="0 0 32 32" width="24" height="24" aria-hidden="true" focusable="false">
+              <circle cx="16" cy="16" r="7.5" fill="none" stroke="currentColor" stroke-width="2" />
+              <path
+                d="M16 3.5v5M16 23.5v5M3.5 16h5M23.5 16h5"
+                stroke="#a93b22"
+                stroke-width="2.2"
+                stroke-linecap="round"
+              />
+            </svg>
+            <span class="brand-name">SiteScout</span>
+          </a>
+          <nav class="main-nav" aria-label="Primary">
+            <a href="/" data-home data-nav="home">Batches</a>
+            <a href="/lists" data-lists data-nav="lists">Lists</a>
+          </nav>
+        </div>
+        <p class="topbar-tagline">Redesign triage for local business sites</p>
       </div>
     </header>
 
-    <main class="wrap" id="main">
-      <!-- ---------------------------------------------------------- home -->
+    <main class="shell main-content" id="main">
+      <!-- ============================================================ home -->
       <section class="view" id="view-home">
-        <div class="panel composer" id="composer-panel">
-          <div class="panel-head">
-            <h1>Check a batch of websites</h1>
-            <p class="lede" id="home-lede">
-              Paste up to 1,000 addresses or drop a .txt / .csv file. Each site gets three
-              readable screenshots and a design verdict. Close the tab whenever you like — the
-              batch keeps running in the background, and reports stay here for 30 days.
+        <div class="home-layout">
+          <section class="surface composer" id="composer-panel" aria-labelledby="composer-heading">
+            <header class="surface-head">
+              <h1 id="composer-heading">Check a batch of websites</h1>
+              <p class="lede" id="home-lede">
+                Paste up to 1,000 addresses or drop a .txt / .csv file. Each site gets three
+                1440×900 captures and a design verdict. Close the tab anytime — batches finish on
+                the server and stay here for 30 days.
+              </p>
+            </header>
+
+            <form id="batch-form" class="composer-form" novalidate>
+              <div class="field-group">
+                <div class="field-label-row">
+                  <label class="field-heading" for="urls">Website addresses</label>
+                  <button class="text-action" id="load-sample" type="button">Insert sample sites</button>
+                </div>
+                <textarea
+                  id="urls"
+                  name="urls"
+                  class="url-input mono"
+                  spellcheck="false"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  placeholder="arngren.net&#10;funda.nl&#10;https://www.example-bakery.nl&#10;(or drop a .txt / .csv file here)"
+                ></textarea>
+                <div class="composer-telemetry">
+                  <span id="url-count" class="telemetry-pill mono">0 / 1,000</span>
+                  <span id="credit-estimate" class="telemetry-meta" hidden></span>
+                  <span id="url-warning" class="telemetry-warn" role="alert"></span>
+                </div>
+              </div>
+
+              <div class="composer-actions">
+                <label class="toggle-check">
+                  <input type="checkbox" id="fresh" />
+                  <span>Ignore cached results</span>
+                </label>
+                <div class="composer-buttons">
+                  <label class="btn btn-secondary file-trigger">
+                    <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M10 13V4m0 0L6.5 7.5M10 4l3.5 3.5M4 14.5v1A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5v-1" />
+                    </svg>
+                    <span>Load .txt / .csv</span>
+                    <input type="file" id="file" accept=".txt,.csv,text/plain,text/csv" hidden />
+                  </label>
+                  <button class="btn btn-primary" id="submit" type="submit">Check websites</button>
+                </div>
+              </div>
+
+              <div class="alert-box" data-tone="bad" id="form-error" role="alert" hidden></div>
+            </form>
+          </section>
+
+          <aside class="surface recent-rail" id="recent-panel" aria-labelledby="recent-heading">
+            <div class="rail-head">
+              <h2 id="recent-heading">Recent batches</h2>
+              <button class="text-action" id="clear-recent" type="button" hidden>Clear list</button>
+            </div>
+            <ul class="recent-list" id="recent-list"></ul>
+            <p class="rail-empty" id="recent-empty">
+              Batches started from this browser appear here so you can return to them over the next
+              30 days.
             </p>
-          </div>
-
-          <form id="batch-form" novalidate>
-            <div class="field">
-              <label for="urls">Website addresses</label>
-              <textarea
-                id="urls"
-                name="urls"
-                spellcheck="false"
-                autocomplete="off"
-                autocapitalize="off"
-                placeholder="arngren.net&#10;funda.nl&#10;https://www.example-bakery.nl&#10;(or drop a .txt / .csv file here)"
-              ></textarea>
-            </div>
-
-            <div class="field-foot">
-              <span id="url-count" class="mono strong">0 / 1,000</span>
-              <span class="dot" aria-hidden="true">·</span>
-              <span class="hint">One per line. Duplicates are merged.</span>
-              <span class="dot" aria-hidden="true" id="estimate-dot" hidden>·</span>
-              <span id="credit-estimate" class="hint mono" hidden></span>
-              <span id="url-warning" class="warn-text" role="alert"></span>
-            </div>
-
-            <div class="form-actions">
-              <label class="check">
-                <input type="checkbox" id="fresh" />
-                <span>Ignore cached results</span>
-              </label>
-              <span class="spacer"></span>
-              <label class="btn btn-ghost file-btn">
-                Load .txt or .csv
-                <input type="file" id="file" accept=".txt,.csv,text/plain,text/csv" hidden />
-              </label>
-              <button class="btn btn-primary" id="submit" type="submit">Check websites</button>
-            </div>
-
-            <p class="form-error" id="form-error" role="alert" hidden></p>
-          </form>
-        </div>
-
-        <div class="panel recent" id="recent-panel" hidden>
-          <div class="panel-head compact">
-            <h2>Recent batches</h2>
-            <button class="link-btn" id="clear-recent" type="button">Clear list</button>
-          </div>
-          <ul class="batch-list" id="recent-list"></ul>
+          </aside>
         </div>
       </section>
 
-      <!-- ----------------------------------------------------------- job -->
+      <!-- ============================================================= job -->
       <section class="view" id="view-job" hidden>
-        <div class="panel job">
-          <div class="job-head">
-            <div class="job-head-main">
-              <span class="chip" id="job-status" role="status">Queued</span>
-              <h1 class="job-title" id="job-title">Batch</h1>
-              <p class="job-sub mono" id="job-sub"></p>
+        <div class="job-shell">
+          <p class="sr-only" id="job-live" aria-live="polite"></p>
+
+          <header class="job-header" id="job-header">
+            <div class="job-header-main">
+              <div class="job-title-row">
+                <h1 class="page-title" id="job-title">Batch</h1>
+                <span class="status-pill" id="job-status">Loading</span>
+              </div>
+              <p class="page-meta" id="job-sub"></p>
             </div>
-            <div class="job-head-actions">
-              <button class="btn btn-ghost" id="job-pause" type="button" hidden>Pause</button>
-              <button class="btn btn-primary" id="job-resume" type="button" hidden>Resume</button>
-              <button class="btn btn-ghost" id="job-cancel" type="button" hidden>Cancel</button>
-              <button class="btn btn-ghost" id="copy-link" type="button">Copy link</button>
-              <button class="btn btn-ghost" id="job-add-list" type="button" hidden>
-                Add to list
-              </button>
-              <button class="btn btn-ghost" id="new-batch" type="button">New batch</button>
+
+            <div class="job-actions" role="toolbar" aria-label="Batch actions">
+              <div class="action-cluster">
+                <button class="btn btn-primary" id="job-add-list" type="button" hidden>
+                  <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M10 4v12M4 10h12" />
+                  </svg>
+                  <span>Add to list</span>
+                </button>
+                <button class="btn btn-primary" id="job-resume" type="button" hidden>Resume</button>
+                <button class="btn btn-secondary" id="job-pause" type="button" hidden>Pause</button>
+                <button class="btn btn-secondary" id="copy-link" type="button">
+                  <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M8.5 11.5a3.5 3.5 0 0 0 5 0l2-2a3.5 3.5 0 0 0-5-5l-1 1M11.5 8.5a3.5 3.5 0 0 0-5 0l-2 2a3.5 3.5 0 0 0 5 5l1-1" />
+                  </svg>
+                  <span>Copy link</span>
+                </button>
+                <button class="btn btn-secondary" id="download" type="button">
+                  <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M10 4v9m0 0-3.5-3.5M10 13l3.5-3.5M4 15.5h12" />
+                  </svg>
+                  <span>JSON</span>
+                </button>
+                <button class="btn btn-quiet" id="new-batch" type="button">New batch</button>
+              </div>
+              <div class="action-danger-slot" id="job-danger-slot" hidden>
+                <button class="btn btn-danger-outline" id="job-cancel" type="button" hidden>
+                  Cancel batch
+                </button>
+              </div>
             </div>
-          </div>
+          </header>
 
-          <div class="progress-wrap">
-            <div
-              class="progress"
-              id="progress"
-              role="progressbar"
-              aria-valuemin="0"
-              aria-valuemax="100"
-              aria-valuenow="0"
-              aria-label="Sites analysed"
-            >
-              <div class="progress-fill" id="progress-fill"></div>
+          <section class="control-strip" id="control-strip" aria-label="Progress and filters">
+            <div class="progress-row" id="progress-band">
+              <div class="progress-track-wrap">
+                <div
+                  class="progress-track"
+                  id="progress"
+                  role="progressbar"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-valuenow="0"
+                  aria-label="Websites analysed"
+                >
+                  <div class="progress-fill" id="progress-fill"></div>
+                </div>
+                <span class="progress-pct mono" id="progress-pct">0%</span>
+              </div>
+              <div class="progress-meta-row">
+                <p class="progress-summary" id="progress-text">Fetching batch status…</p>
+                <div class="progress-band-actions">
+                  <button class="btn btn-primary btn-sm" id="banner-resume" type="button" hidden>
+                    Resume batch
+                  </button>
+                  <button class="btn btn-secondary btn-sm" id="retry" type="button" hidden>
+                    Retry missing
+                  </button>
+                </div>
+              </div>
             </div>
-            <p class="progress-text" id="progress-text" aria-live="polite"></p>
+
+            <div class="filter-controls" id="toolbar" hidden>
+              <div class="verdict-tabs" id="job-totals" role="group" aria-label="Filter by verdict"></div>
+
+              <div class="controls-row">
+                <label class="search-wrap" for="search">
+                  <svg class="icon search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="9" cy="9" r="5.5" />
+                    <path d="m13.5 13.5 3.5 3.5" />
+                  </svg>
+                  <input
+                    type="search"
+                    id="search"
+                    class="search-input"
+                    placeholder="Search domain or reason…"
+                    aria-label="Filter loaded results"
+                  />
+                </label>
+
+                <div class="select-cluster">
+                  <select id="verdict-filter" class="select sr-sync" aria-label="Filter by verdict">
+                    <option value="">All verdicts</option>
+                    <option value="REACH_OUT">Reach out</option>
+                    <option value="MAYBE">Maybe</option>
+                    <option value="SKIP">Skip</option>
+                    <option value="SITE_DOWN">Site down</option>
+                    <option value="UNSCORED">Unscored</option>
+                  </select>
+                  <select id="sort" class="select" aria-label="Sort results">
+                    <option value="index-asc">Batch order</option>
+                    <option value="need-desc">Highest need</option>
+                    <option value="quality-asc">Worst design</option>
+                    <option value="url-asc">Address A–Z</option>
+                  </select>
+                  <button class="btn btn-secondary" id="load-all" type="button" hidden>
+                    Load all
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <div class="alert-box" data-tone="bad" id="job-error" role="alert" hidden></div>
+
+          <div class="workbench" id="job-workbench">
+            <div class="workbench-ledger" id="job-ledger-col">
+              <div class="ledger-wrap" id="results-wrap" hidden>
+                <div class="ledger-head" aria-hidden="true">
+                  <span>Verdict</span>
+                  <span>Website &amp; summary</span>
+                  <span class="align-right">Scores</span>
+                  <span class="align-right">Actions</span>
+                </div>
+                <ul class="ledger-list" id="results" aria-label="Analysed websites"></ul>
+              </div>
+
+              <div class="pager" id="results-pager" hidden>
+                <button class="btn btn-secondary" id="page-prev" type="button">Previous</button>
+                <span class="mono hint" id="page-info">Page 1</span>
+                <button class="btn btn-secondary" id="page-next" type="button">Next</button>
+              </div>
+
+              <div class="empty-state" id="job-empty" hidden></div>
+            </div>
+
+            <aside
+              class="dossier-pane"
+              id="job-dossier"
+              aria-label="Website inspection report"
+              tabindex="-1"
+              hidden
+            ></aside>
           </div>
 
-          <div class="job-banner" id="job-banner" role="status" aria-live="polite" hidden>
-            <span class="job-banner-text" id="job-banner-text"></span>
-            <button class="btn btn-ghost" id="banner-resume" type="button" hidden>Resume</button>
-          </div>
-
-          <div class="totals" id="job-totals"></div>
-
-          <div class="toolbar" id="toolbar" hidden>
-            <input
-              type="search"
-              id="search"
-              class="search"
-              placeholder="Filter loaded rows by address, business or reason…"
-              aria-label="Filter results"
-            />
-            <select id="verdict-filter" class="select" aria-label="Filter by verdict">
-              <option value="">Every verdict</option>
-              <option value="REACH_OUT">Reach out</option>
-              <option value="MAYBE">Maybe</option>
-              <option value="SKIP">Skip</option>
-              <option value="SITE_DOWN">Site down</option>
-              <option value="UNSCORED">Unscored</option>
-            </select>
-            <select id="sort" class="select" aria-label="Sort loaded results">
-              <option value="index-asc">Batch order</option>
-              <option value="need-desc">Highest need first</option>
-              <option value="quality-asc">Worst design first</option>
-              <option value="url-asc">Address A–Z</option>
-            </select>
-            <button class="btn btn-ghost" id="load-all" type="button" hidden>
-              Load all summaries
-            </button>
-            <button class="btn btn-ghost" id="download" type="button">Download JSON</button>
-          </div>
-
-          <p class="form-error" id="job-error" role="alert" hidden></p>
-
-          <div class="results-table-wrap" id="results-wrap" hidden>
-            <table class="results-table" id="results-table">
-              <thead>
-                <tr>
-                  <th scope="col">Verdict</th>
-                  <th scope="col">Website</th>
-                  <th scope="col">Score</th>
-                  <th scope="col">Summary</th>
-                  <th scope="col"><span class="skip">Actions</span></th>
-                </tr>
-              </thead>
-              <tbody id="results"></tbody>
-            </table>
-          </div>
-
-          <div class="pager" id="results-pager" hidden>
-            <button class="btn btn-ghost" id="page-prev" type="button">Previous</button>
-            <span class="mono hint" id="page-info">Page 1</span>
-            <button class="btn btn-ghost" id="page-next" type="button">Next</button>
-          </div>
-
-          <div class="empty" id="job-empty" hidden></div>
-
-          <div class="job-foot" id="job-foot" hidden>
-            <p class="hint" id="job-foot-note"></p>
-            <button class="btn btn-ghost" id="retry" type="button">Start analysis</button>
-          </div>
+          <p class="batch-foot-note" id="job-foot" hidden>
+            <span id="job-foot-note"></span>
+          </p>
         </div>
       </section>
 
-      <!-- ---------------------------------------------------------- lists -->
+      <!-- =========================================================== lists -->
       <section class="view" id="view-lists" hidden>
-        <div class="panel">
-          <div class="job-head">
-            <div class="job-head-main">
-              <h1 class="job-title">Lists</h1>
+        <div class="lists-workspace">
+          <header class="view-head">
+            <div class="view-head-main">
+              <h1 class="page-title">Lists</h1>
               <p class="lede">
-                A batch is one run: it disappears after 30 days. A list is what you keep — one
-                row per website, with its latest report, the checks before it, and where you are
-                with the outreach.
+                Batches expire after 30 days. Lists are permanent workspaces — one row per website
+                with its latest report, run history, and outreach status.
               </p>
             </div>
-            <div class="job-head-actions">
-              <button class="btn btn-ghost" id="lists-unlock" type="button" hidden>Unlock</button>
-              <button class="btn btn-ghost" id="lists-import" type="button" hidden>
-                Import report.json
+            <div class="view-head-actions">
+              <button class="btn btn-secondary" id="lists-unlock" type="button" hidden>Unlock</button>
+              <button class="btn btn-secondary" id="lists-import" type="button" hidden>
+                Import JSON
               </button>
               <button class="btn btn-primary" id="lists-new" type="button" hidden>New list</button>
             </div>
-          </div>
+          </header>
 
-          <p class="access-note" id="lists-access" hidden></p>
-          <p class="form-error" id="lists-error" role="alert" hidden></p>
+          <div class="alert-box" data-tone="warn" id="lists-access" hidden></div>
+          <div class="alert-box" data-tone="bad" id="lists-error" role="alert" hidden></div>
 
           <div class="list-cards" id="lists-grid"></div>
-          <div class="empty" id="lists-empty" hidden>
-            No lists yet. Run a batch, then press <strong>Add to list</strong> on it.
+          <div class="empty-state" id="lists-empty" hidden>
+            No lists yet. Open any finished batch and press <strong>Add to list</strong>, or create
+            one now.
           </div>
         </div>
       </section>
 
-      <!-- ------------------------------------------------------- one list -->
+      <!-- ======================================================== one list -->
       <section class="view" id="view-list" hidden>
-        <div class="panel">
-          <div class="job-head">
-            <div class="job-head-main">
-              <a class="back-link" href="/lists" data-lists>← All lists</a>
-              <h1 class="job-title" id="list-title">List</h1>
+        <div class="job-shell">
+          <header class="job-header" id="list-header">
+            <div class="job-header-main">
+              <a class="back-link" href="/lists" data-lists>
+                <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12.5 5 7.5 10l5 5" />
+                </svg>
+                <span>All lists</span>
+              </a>
+              <h1 class="page-title" id="list-title">List</h1>
               <p class="list-description" id="list-description" hidden></p>
-              <p class="job-sub mono" id="list-meta"></p>
+              <p class="page-meta" id="list-meta"></p>
             </div>
-            <div class="job-head-actions">
-              <button class="btn btn-primary" id="list-add-batch" type="button" hidden>
-                Add a batch
-              </button>
-              <button class="btn btn-ghost" id="list-export" type="button" hidden>
-                Export CSV
-              </button>
-              <button class="btn btn-ghost" id="list-backup" type="button" hidden>Backup</button>
-              <button class="btn btn-ghost" id="list-import" type="button" hidden>Import</button>
-              <button class="btn btn-ghost" id="list-manage" type="button" hidden>Manage</button>
-              <button class="btn btn-ghost" id="list-unlock" type="button" hidden>Unlock</button>
+            <div class="job-actions">
+              <div class="action-cluster">
+                <button class="btn btn-primary" id="list-add-batch" type="button" hidden>
+                  Add a batch
+                </button>
+                <button class="btn btn-secondary" id="list-export" type="button" hidden>
+                  Export CSV
+                </button>
+                <button class="btn btn-secondary" id="list-backup" type="button" hidden>Backup</button>
+                <button class="btn btn-secondary" id="list-import" type="button" hidden>Import</button>
+                <button class="btn btn-secondary" id="list-manage" type="button" hidden>Manage</button>
+                <button class="btn btn-secondary" id="list-unlock" type="button" hidden>Unlock</button>
+              </div>
             </div>
-          </div>
+          </header>
 
-          <p class="access-note" id="list-access" hidden></p>
-          <div class="totals" id="list-totals"></div>
+          <div class="alert-box" data-tone="warn" id="list-access" hidden></div>
+          <div class="alert-box" data-tone="bad" id="list-error" role="alert" hidden></div>
 
-          <div class="toolbar" id="list-toolbar" hidden>
-            <input
-              type="search"
-              id="list-search"
-              class="search"
-              placeholder="Filter by address, name, tag or note…"
-              aria-label="Filter sites"
-            />
-            <select id="list-verdict" class="select" aria-label="Filter by verdict">
-              <option value="all">Every verdict</option>
-              <option value="REACH_OUT">Reach out</option>
-              <option value="MAYBE">Maybe</option>
-              <option value="SKIP">Skip</option>
-              <option value="SITE_DOWN">Site down</option>
-              <option value="attention">Needs attention</option>
-            </select>
-            <select id="list-status" class="select" aria-label="Filter by outreach status" hidden>
-              <option value="all">Every status</option>
-              <option value="new">New</option>
-              <option value="contacted">Contacted</option>
-              <option value="follow_up">Follow up</option>
-              <option value="won">Won</option>
-              <option value="no">No</option>
-            </select>
-            <select id="list-sort" class="select" aria-label="Sort sites">
-              <option value="need-desc">Highest need first</option>
-              <option value="need-asc">Lowest need first</option>
-              <option value="visual-asc">Worst design first</option>
-              <option value="checked-desc">Recently checked first</option>
-              <option value="added-desc">Recently added first</option>
-              <option value="name-asc">Address A–Z</option>
-              <option value="status">Outreach status</option>
-            </select>
-            <span class="spacer"></span>
-            <button class="btn btn-ghost" id="list-select" type="button" hidden>Select</button>
-          </div>
+          <section class="control-strip" id="list-toolbar" hidden aria-label="List filters">
+            <div class="filter-controls">
+              <div class="verdict-tabs" id="list-totals" role="group" aria-label="Filter list by verdict"></div>
+
+              <div class="controls-row">
+                <label class="search-wrap" for="list-search">
+                  <svg class="icon search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="9" cy="9" r="5.5" />
+                    <path d="m13.5 13.5 3.5 3.5" />
+                  </svg>
+                  <input
+                    type="search"
+                    id="list-search"
+                    class="search-input"
+                    placeholder="Search domain, tag, or note…"
+                    aria-label="Filter sites in list"
+                  />
+                </label>
+
+                <div class="select-cluster">
+                  <select id="list-verdict" class="select sr-sync" aria-label="Filter by verdict">
+                    <option value="all">Every verdict</option>
+                    <option value="REACH_OUT">Reach out</option>
+                    <option value="MAYBE">Maybe</option>
+                    <option value="SKIP">Skip</option>
+                    <option value="SITE_DOWN">Site down</option>
+                    <option value="attention">Needs re-check</option>
+                  </select>
+                  <select id="list-status" class="select" aria-label="Filter by outreach status" hidden>
+                    <option value="all">Every status</option>
+                    <option value="new">New</option>
+                    <option value="contacted">Contacted</option>
+                    <option value="follow_up">Follow up</option>
+                    <option value="won">Won</option>
+                    <option value="no">No</option>
+                  </select>
+                  <select id="list-sort" class="select" aria-label="Sort sites">
+                    <option value="need-desc">Highest need</option>
+                    <option value="need-asc">Lowest need</option>
+                    <option value="visual-asc">Worst design</option>
+                    <option value="checked-desc">Recently checked</option>
+                    <option value="added-desc">Recently added</option>
+                    <option value="name-asc">Address A–Z</option>
+                    <option value="status">Outreach status</option>
+                  </select>
+                  <button class="btn btn-secondary" id="list-select" type="button" hidden>Select</button>
+                </div>
+              </div>
+            </div>
+          </section>
 
           <div class="bulk-bar" id="list-bulk" hidden>
             <span class="mono strong" id="bulk-count"></span>
-            <button class="link-btn" id="bulk-all" type="button">Select all shown</button>
-            <span class="spacer"></span>
-            <select id="bulk-status" class="select" aria-label="Status for the selected sites">
-              <option value="new">New</option>
-              <option value="contacted">Contacted</option>
-              <option value="follow_up">Follow up</option>
-              <option value="won">Won</option>
-              <option value="no">No</option>
-            </select>
-            <button class="btn btn-ghost" id="bulk-apply" type="button">Set status</button>
-            <button class="btn btn-ghost" id="bulk-remove" type="button">Remove</button>
-            <button class="btn btn-ghost" id="bulk-cancel" type="button">Done</button>
+            <button class="text-action" id="bulk-all" type="button">Select all shown</button>
+            <div class="bulk-controls">
+              <select id="bulk-status" class="select" aria-label="Status for selected sites">
+                <option value="new">New</option>
+                <option value="contacted">Contacted</option>
+                <option value="follow_up">Follow up</option>
+                <option value="won">Won</option>
+                <option value="no">No</option>
+              </select>
+              <button class="btn btn-secondary" id="bulk-apply" type="button">Set status</button>
+              <button class="btn btn-danger-outline" id="bulk-remove" type="button">Remove</button>
+              <button class="btn btn-quiet" id="bulk-cancel" type="button">Done</button>
+            </div>
           </div>
 
-          <p class="form-error" id="list-error" role="alert" hidden></p>
-          <div class="sites" id="list-sites"></div>
-          <div class="empty" id="list-empty" hidden></div>
+          <div class="workbench" id="list-workbench">
+            <div class="workbench-ledger" id="list-ledger-col">
+              <div class="ledger-wrap" id="list-wrap" hidden>
+                <div class="ledger-head list-head" aria-hidden="true">
+                  <span>Verdict</span>
+                  <span>Website &amp; outreach</span>
+                  <span class="align-right">Scores</span>
+                  <span class="align-right">Actions</span>
+                </div>
+                <ul class="ledger-list" id="list-sites" aria-label="Sites in list"></ul>
+              </div>
+              <div class="empty-state" id="list-empty" hidden></div>
+            </div>
+
+            <aside
+              class="dossier-pane"
+              id="list-dossier"
+              aria-label="Saved site dossier"
+              tabindex="-1"
+              hidden
+            ></aside>
+          </div>
         </div>
       </section>
     </main>
 
-    <footer class="wrap site-foot">
+    <footer class="shell site-foot" id="site-foot">
       <p>
-        Each site costs one Firecrawl capture and three Gemini questions. Reports older than
-        30&nbsp;days are deleted automatically.
+        Each site uses one Firecrawl capture and three Gemini calls. Disposable batches expire after
+        30&nbsp;days.
       </p>
-      <p class="foot-links"><a href="/v1">API</a> <span aria-hidden="true">·</span> <a href="/health">Status</a></p>
+      <p class="foot-links">
+        <a href="/v1">API index</a>
+        <span aria-hidden="true">·</span>
+        <a href="/health">Health</a>
+      </p>
     </footer>
+
+    <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
 
     <dialog class="modal" id="modal" aria-labelledby="modal-title">
       <div class="modal-inner">
         <div class="modal-head">
           <h2 id="modal-title">…</h2>
-          <button class="modal-close" id="modal-close" type="button" aria-label="Close">×</button>
+          <button class="icon-btn" id="modal-close" type="button" aria-label="Close dialog">
+            <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 5l10 10M15 5L5 15" />
+            </svg>
+          </button>
         </div>
         <div class="modal-body" id="modal-body"></div>
         <div class="modal-actions" id="modal-actions"></div>
@@ -342,7 +457,7 @@
     </dialog>
 
     <noscript>
-      <p class="wrap noscript">This page needs JavaScript to submit and follow a batch.</p>
+      <p class="shell noscript">This page requires JavaScript to submit and inspect batches.</p>
     </noscript>
 
     <script type="module" src="/web/app.js"></script>

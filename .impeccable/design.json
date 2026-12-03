@@ -1,0 +1,528 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-03T07:26:17.517Z",
+  "title": "Design System: SiteScout",
+  "extensions": {
+    "colorMeta": {
+      "vermilion-ink": {
+        "role": "primary",
+        "displayName": "Vermilion Ink",
+        "canonical": "#a93b22",
+        "tonalRamp": [
+          "oklch(22% 0.075 34)",
+          "oklch(32% 0.11 34)",
+          "oklch(44% 0.132 34)",
+          "oklch(50.6% 0.15 34.2)",
+          "oklch(64% 0.115 34.5)",
+          "oklch(76% 0.075 35)",
+          "oklch(86% 0.04 35)",
+          "oklch(96.6% 0.013 35.7)"
+        ]
+      },
+      "kiln-vermilion": {
+        "role": "primary",
+        "displayName": "Kiln Vermilion",
+        "canonical": "#8c2e19",
+        "tonalRamp": [
+          "oklch(22% 0.075 34)",
+          "oklch(32% 0.11 34)",
+          "oklch(43.8% 0.132 34)",
+          "oklch(50.6% 0.15 34.2)",
+          "oklch(64% 0.115 34.5)",
+          "oklch(76% 0.075 35)",
+          "oklch(86% 0.04 35)",
+          "oklch(96.6% 0.013 35.7)"
+        ]
+      },
+      "terracotta-wash": {
+        "role": "primary",
+        "displayName": "Terracotta Wash",
+        "canonical": "#fcf1ee",
+        "tonalRamp": [
+          "oklch(22% 0.075 34)",
+          "oklch(32% 0.11 34)",
+          "oklch(43.8% 0.132 34)",
+          "oklch(50.6% 0.15 34.2)",
+          "oklch(64% 0.115 34.5)",
+          "oklch(76% 0.075 35)",
+          "oklch(86% 0.04 35)",
+          "oklch(96.6% 0.013 35.7)"
+        ]
+      },
+      "terracotta-rule": {
+        "role": "primary",
+        "displayName": "Terracotta Rule",
+        "canonical": "#e5b7ab",
+        "tonalRamp": [
+          "oklch(22% 0.075 34)",
+          "oklch(32% 0.11 34)",
+          "oklch(43.8% 0.132 34)",
+          "oklch(50.6% 0.15 34.2)",
+          "oklch(64% 0.115 34.5)",
+          "oklch(76% 0.075 35)",
+          "oklch(81.7% 0.056 35)",
+          "oklch(96.6% 0.013 35.7)"
+        ]
+      },
+      "botanical-emerald": {
+        "role": "secondary",
+        "displayName": "Botanical Emerald",
+        "canonical": "#186340",
+        "tonalRamp": [
+          "oklch(20% 0.05 158)",
+          "oklch(32% 0.075 158)",
+          "oklch(44.5% 0.092 158.3)",
+          "oklch(56% 0.088 159)",
+          "oklch(68% 0.072 159)",
+          "oklch(79% 0.056 159.5)",
+          "oklch(85% 0.048 159.6)",
+          "oklch(95.5% 0.017 159.1)"
+        ]
+      },
+      "emerald-wash": {
+        "role": "secondary",
+        "displayName": "Emerald Wash",
+        "canonical": "#e7f4ec",
+        "tonalRamp": [
+          "oklch(20% 0.05 158)",
+          "oklch(32% 0.075 158)",
+          "oklch(44.5% 0.092 158.3)",
+          "oklch(56% 0.088 159)",
+          "oklch(68% 0.072 159)",
+          "oklch(79% 0.056 159.5)",
+          "oklch(85% 0.048 159.6)",
+          "oklch(95.5% 0.017 159.1)"
+        ]
+      },
+      "emerald-rule": {
+        "role": "secondary",
+        "displayName": "Emerald Rule",
+        "canonical": "#b4d8c3",
+        "tonalRamp": [
+          "oklch(20% 0.05 158)",
+          "oklch(32% 0.075 158)",
+          "oklch(44.5% 0.092 158.3)",
+          "oklch(56% 0.088 159)",
+          "oklch(68% 0.072 159)",
+          "oklch(79% 0.056 159.5)",
+          "oklch(85% 0.048 159.6)",
+          "oklch(95.5% 0.017 159.1)"
+        ]
+      },
+      "ochre-amber": {
+        "role": "secondary",
+        "displayName": "Ochre Amber",
+        "canonical": "#7d5207",
+        "tonalRamp": [
+          "oklch(22% 0.05 73)",
+          "oklch(34% 0.075 73)",
+          "oklch(47.5% 0.098 73.2)",
+          "oklch(60% 0.102 78)",
+          "oklch(72% 0.092 83)",
+          "oklch(82% 0.076 86)",
+          "oklch(85.6% 0.074 86.4)",
+          "oklch(96.3% 0.029 87.5)"
+        ]
+      },
+      "ochre-wash": {
+        "role": "secondary",
+        "displayName": "Ochre Wash",
+        "canonical": "#fbf2dd",
+        "tonalRamp": [
+          "oklch(22% 0.05 73)",
+          "oklch(34% 0.075 73)",
+          "oklch(47.5% 0.098 73.2)",
+          "oklch(60% 0.102 78)",
+          "oklch(72% 0.092 83)",
+          "oklch(82% 0.076 86)",
+          "oklch(85.6% 0.074 86.4)",
+          "oklch(96.3% 0.029 87.5)"
+        ]
+      },
+      "ochre-rule": {
+        "role": "secondary",
+        "displayName": "Ochre Rule",
+        "canonical": "#e5cd98",
+        "tonalRamp": [
+          "oklch(22% 0.05 73)",
+          "oklch(34% 0.075 73)",
+          "oklch(47.5% 0.098 73.2)",
+          "oklch(60% 0.102 78)",
+          "oklch(72% 0.092 83)",
+          "oklch(82% 0.076 86)",
+          "oklch(85.6% 0.074 86.4)",
+          "oklch(96.3% 0.029 87.5)"
+        ]
+      },
+      "crimson-rust": {
+        "role": "secondary",
+        "displayName": "Crimson Rust",
+        "canonical": "#962b1b",
+        "tonalRamp": [
+          "oklch(21% 0.07 31)",
+          "oklch(33% 0.11 31)",
+          "oklch(45.3% 0.145 31.4)",
+          "oklch(55% 0.135 31)",
+          "oklch(67% 0.105 31)",
+          "oklch(78% 0.07 31)",
+          "oklch(83.2% 0.049 31)",
+          "oklch(95.5% 0.018 30.3)"
+        ]
+      },
+      "crimson-wash": {
+        "role": "secondary",
+        "displayName": "Crimson Wash",
+        "canonical": "#fcece9",
+        "tonalRamp": [
+          "oklch(21% 0.07 31)",
+          "oklch(33% 0.11 31)",
+          "oklch(45.3% 0.145 31.4)",
+          "oklch(55% 0.135 31)",
+          "oklch(67% 0.105 31)",
+          "oklch(78% 0.07 31)",
+          "oklch(83.2% 0.049 31)",
+          "oklch(95.5% 0.018 30.3)"
+        ]
+      },
+      "crimson-rule": {
+        "role": "secondary",
+        "displayName": "Crimson Rule",
+        "canonical": "#e6bdb5",
+        "tonalRamp": [
+          "oklch(21% 0.07 31)",
+          "oklch(33% 0.11 31)",
+          "oklch(45.3% 0.145 31.4)",
+          "oklch(55% 0.135 31)",
+          "oklch(67% 0.105 31)",
+          "oklch(78% 0.07 31)",
+          "oklch(83.2% 0.049 31)",
+          "oklch(95.5% 0.018 30.3)"
+        ]
+      },
+      "moss-slate": {
+        "role": "secondary",
+        "displayName": "Moss Slate",
+        "canonical": "#49574f",
+        "tonalRamp": [
+          "oklch(22% 0.024 160)",
+          "oklch(33% 0.023 160)",
+          "oklch(44.2% 0.022 160.3)",
+          "oklch(56% 0.02 155)",
+          "oklch(68% 0.017 150)",
+          "oklch(79% 0.014 145)",
+          "oklch(86.2% 0.013 141.8)",
+          "oklch(95.2% 0.006 137.8)"
+        ]
+      },
+      "moss-wash": {
+        "role": "secondary",
+        "displayName": "Moss Wash",
+        "canonical": "#edf0ec",
+        "tonalRamp": [
+          "oklch(22% 0.024 160)",
+          "oklch(33% 0.023 160)",
+          "oklch(44.2% 0.022 160.3)",
+          "oklch(56% 0.02 155)",
+          "oklch(68% 0.017 150)",
+          "oklch(79% 0.014 145)",
+          "oklch(86.2% 0.013 141.8)",
+          "oklch(95.2% 0.006 137.8)"
+        ]
+      },
+      "moss-rule": {
+        "role": "secondary",
+        "displayName": "Moss Rule",
+        "canonical": "#cdd4cc",
+        "tonalRamp": [
+          "oklch(22% 0.024 160)",
+          "oklch(33% 0.023 160)",
+          "oklch(44.2% 0.022 160.3)",
+          "oklch(56% 0.02 155)",
+          "oklch(68% 0.017 150)",
+          "oklch(79% 0.014 145)",
+          "oklch(86.2% 0.013 141.8)",
+          "oklch(95.2% 0.006 137.8)"
+        ]
+      },
+      "specimen-paper": {
+        "role": "neutral",
+        "displayName": "Specimen Paper",
+        "canonical": "#ffffff",
+        "tonalRamp": ["#13221a", "#1f2e25", "#34443b", "#55635a", "#94a096", "#c5cdc0", "#eaede7", "#ffffff"]
+      },
+      "chalk-tint": {
+        "role": "neutral",
+        "displayName": "Chalk Tint",
+        "canonical": "#f8f9f7",
+        "tonalRamp": ["#13221a", "#1f2e25", "#34443b", "#55635a", "#94a096", "#c5cdc0", "#eaede7", "#ffffff"]
+      },
+      "sage-chalk-ground": {
+        "role": "neutral",
+        "displayName": "Sage-Chalk Ground",
+        "canonical": "#f3f5f1",
+        "tonalRamp": ["#13221a", "#1f2e25", "#34443b", "#55635a", "#94a096", "#c5cdc0", "#eaede7", "#ffffff"]
+      },
+      "lichen-mist": {
+        "role": "neutral",
+        "displayName": "Lichen Mist",
+        "canonical": "#eaede7",
+        "tonalRamp": ["#13221a", "#1f2e25", "#34443b", "#55635a", "#94a096", "#c5cdc0", "#eaede7", "#ffffff"]
+      },
+      "specimen-rule": {
+        "role": "neutral",
+        "displayName": "Specimen Rule",
+        "canonical": "#dce1d7",
+        "tonalRamp": ["#13221a", "#1f2e25", "#34443b", "#55635a", "#94a096", "#c5cdc0", "#eaede7", "#ffffff"]
+      },
+      "pressed-sage": {
+        "role": "neutral",
+        "displayName": "Pressed Sage",
+        "canonical": "#c5cdc0",
+        "tonalRamp": ["#13221a", "#1f2e25", "#34443b", "#55635a", "#94a096", "#c5cdc0", "#eaede7", "#ffffff"]
+      },
+      "muted-lichen": {
+        "role": "neutral",
+        "displayName": "Muted Lichen",
+        "canonical": "#94a096",
+        "tonalRamp": ["#13221a", "#1f2e25", "#34443b", "#55635a", "#94a096", "#c5cdc0", "#eaede7", "#ffffff"]
+      },
+      "slate-pine": {
+        "role": "neutral",
+        "displayName": "Slate Pine",
+        "canonical": "#55635a",
+        "tonalRamp": ["#13221a", "#1f2e25", "#34443b", "#55635a", "#94a096", "#c5cdc0", "#eaede7", "#ffffff"]
+      },
+      "deep-moss": {
+        "role": "neutral",
+        "displayName": "Deep Moss",
+        "canonical": "#34443b",
+        "tonalRamp": ["#13221a", "#1f2e25", "#34443b", "#55635a", "#94a096", "#c5cdc0", "#eaede7", "#ffffff"]
+      },
+      "forest-ink": {
+        "role": "neutral",
+        "displayName": "Forest Ink",
+        "canonical": "#1f2e25",
+        "tonalRamp": ["#13221a", "#1f2e25", "#34443b", "#55635a", "#94a096", "#c5cdc0", "#eaede7", "#ffffff"]
+      },
+      "deep-pine-ink": {
+        "role": "neutral",
+        "displayName": "Deep Pine Ink",
+        "canonical": "#13221a",
+        "tonalRamp": ["#13221a", "#1f2e25", "#34443b", "#55635a", "#94a096", "#c5cdc0", "#eaede7", "#ffffff"]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Page-level H1 headings across Home, Batch, Lists, and List surfaces (1.5rem below 720px, 1.875rem desktop, text-wrap: balance)."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Panel headings, directory card headers (1.0625rem), and pinned inspection dossier domain headers (1rem)."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Base copy, 65ch-bounded ledes, pitch drafts, reasoning lists, and dense dossier text (0.9375rem base, 0.875rem compact)."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Tracked uppercase form labels, ledger column heads, metric keys, dossier section titles, and status/verdict stamps."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Tabular-nums JetBrains Mono for URLs, domain hosts, need/visual scores, telemetry counters, page readouts, and run-history dates."
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow-elevated",
+        "value": "0 2px 6px rgba(19, 34, 26, 0.06), 0 18px 40px -16px rgba(19, 34, 26, 0.22)",
+        "purpose": "Overlay elevation strictly for the <1080px slide-over inspection drawer and centered modal dialogs."
+      },
+      {
+        "name": "focus-halo",
+        "value": "0 0 0 3px #fcf1ee",
+        "purpose": "Soft terracotta outer ring paired with a vermilion border on focused text inputs, textareas, search fields, and selects."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Exponential ease-out curve shared by buttons, tabs, ledger rows, progress bars, and slide-over drawer entry."
+      },
+      {
+        "name": "duration-fast",
+        "value": "150ms",
+        "purpose": "Interactive hover, border, color, and active press transitions."
+      },
+      {
+        "name": "duration-medium",
+        "value": "220ms",
+        "purpose": "Mobile/tablet dossier slide-over drawer entry animation."
+      },
+      {
+        "name": "progress-fill",
+        "value": "0.45s cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Smooth horizontal scaleX progress fill on live batch polling updates."
+      },
+      {
+        "name": "pulse-running",
+        "value": "1.5s ease-in-out infinite",
+        "purpose": "Active status-pill indicator pulse while batch chunks are executing."
+      },
+      {
+        "name": "pulse-waiting",
+        "value": "2.4s ease-in-out infinite",
+        "purpose": "Slower status-pill indicator pulse during quota cooldown waits."
+      }
+    ],
+    "breakpoints": [
+      { "name": "compact-dossier", "value": "460px" },
+      { "name": "composer-stack", "value": "540px" },
+      { "name": "filter-stack", "value": "640px" },
+      { "name": "tagline-hide", "value": "700px" },
+      { "name": "ledger-columns", "value": "720px" },
+      { "name": "header-split", "value": "940px" },
+      { "name": "sticky-strip", "value": "960px" },
+      { "name": "home-split", "value": "980px" },
+      { "name": "touch-floor", "value": "1024px" },
+      { "name": "workbench-split", "value": "1080px" },
+      { "name": "toolbar-inline", "value": "1120px" },
+      { "name": "shell-max", "value": "1380px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Primary Vermilion Ink conversion CTA for starting batches, adding reports to lists, and resuming runs.",
+      "html": "<button class=\"ds-btn ds-btn-primary\" type=\"button\"><svg class=\"ds-icon\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M10 4v12M4 10h12\" /></svg><span>Add to list</span></button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; min-height: 40px; padding: 0 0.85rem; border: 1px solid transparent; border-radius: var(--radius-sm, 6px); font-family: var(--sans, 'Public Sans', sans-serif); font-size: 0.875rem; font-weight: 600; line-height: 1.2; white-space: nowrap; cursor: pointer; transition: background-color var(--t-fast, 150ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), transform var(--t-fast, 150ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); } .ds-btn-primary { background: var(--accent, #a93b22); color: var(--n-0, #ffffff); } .ds-btn-primary:hover { background: var(--accent-hover, #8c2e19); color: var(--n-0, #ffffff); } .ds-btn-primary:active { transform: translateY(1px); } .ds-btn-primary:focus-visible { outline: 2px solid var(--accent, #a93b22); outline-offset: 2px; } .ds-icon { width: 16px; height: 16px; flex: none; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Crisp white hairline-bordered secondary button for batch actions, JSON/CSV exports, and list tools.",
+      "html": "<button class=\"ds-btn-sec\" type=\"button\"><svg class=\"ds-icon-sec\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M10 4v9m0 0-3.5-3.5M10 13l3.5-3.5M4 15.5h12\" /></svg><span>JSON</span></button>",
+      "css": ".ds-btn-sec { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; min-height: 40px; padding: 0 0.85rem; border: 1px solid var(--n-5, #c5cdc0); border-radius: var(--radius-sm, 6px); background: var(--n-0, #ffffff); color: var(--n-10, #13221a); font-family: var(--sans, 'Public Sans', sans-serif); font-size: 0.875rem; font-weight: 600; line-height: 1.2; white-space: nowrap; cursor: pointer; transition: background-color var(--t-fast, 150ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), border-color var(--t-fast, 150ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), transform var(--t-fast, 150ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); } .ds-btn-sec:hover { background: var(--n-2, #f3f5f1); border-color: var(--n-6, #94a096); color: var(--n-10, #13221a); } .ds-btn-sec:active { transform: translateY(1px); } .ds-btn-sec:focus-visible { outline: 2px solid var(--accent, #a93b22); outline-offset: 2px; } .ds-icon-sec { width: 16px; height: 16px; flex: none; }"
+    },
+    {
+      "name": "Verdict Filter Tabs",
+      "kind": "chip",
+      "refersTo": "verdict-tab",
+      "description": "Pill-shaped verdict filter tabs inside the sticky control strip that take solid semantic fills when pressed.",
+      "html": "<div class=\"ds-verdict-tabs\" role=\"group\" aria-label=\"Filter by verdict\"><button class=\"ds-verdict-tab\" type=\"button\" data-verdict=\"REACH_OUT\" aria-pressed=\"true\"><span>Reach out</span><span class=\"ds-tab-count\">18</span></button><button class=\"ds-verdict-tab\" type=\"button\" data-verdict=\"MAYBE\" aria-pressed=\"false\"><span>Maybe</span><span class=\"ds-tab-count\">9</span></button></div>",
+      "css": ".ds-verdict-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem; } .ds-verdict-tab { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 36px; padding: 0.2rem 0.7rem; border: 1px solid var(--n-4, #dce1d7); border-radius: 999px; background: var(--n-0, #ffffff); color: var(--n-8, #34443b); font-family: var(--sans, 'Public Sans', sans-serif); font-size: 0.8125rem; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background-color var(--t-fast, 150ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), border-color var(--t-fast, 150ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), color var(--t-fast, 150ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); } .ds-verdict-tab:hover { border-color: var(--n-5, #c5cdc0); background: var(--n-2, #f3f5f1); color: var(--n-10, #13221a); } .ds-verdict-tab[aria-pressed='true'] { border-color: var(--n-10, #13221a); background: var(--n-10, #13221a); color: var(--n-0, #ffffff); } .ds-verdict-tab[data-verdict='REACH_OUT'][aria-pressed='true'] { border-color: var(--good, #186340); background: var(--good, #186340); color: var(--n-0, #ffffff); } .ds-verdict-tab[data-verdict='MAYBE'][aria-pressed='true'] { border-color: var(--warn, #7d5207); background: var(--warn, #7d5207); color: var(--n-0, #ffffff); } .ds-verdict-tab:focus-visible { outline: 2px solid var(--accent, #a93b22); outline-offset: 2px; } .ds-tab-count { font-family: var(--mono, 'JetBrains Mono', monospace); font-size: 0.75rem; font-variant-numeric: tabular-nums; opacity: 0.9; }"
+    },
+    {
+      "name": "Search Input Field",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Search input with inline magnifying-glass SVG, pressed-sage stroke, and vermilion focus ring.",
+      "html": "<label class=\"ds-search-wrap\"><svg class=\"ds-search-icon\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"9\" cy=\"9\" r=\"5.5\" /><path d=\"m13.5 13.5 3.5 3.5\" /></svg><input class=\"ds-search-input\" type=\"search\" placeholder=\"Search domain or reason…\" aria-label=\"Filter loaded results\" /></label>",
+      "css": ".ds-search-wrap { position: relative; display: block; width: 100%; max-width: 18rem; } .ds-search-icon { position: absolute; left: 0.7rem; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--n-7, #55635a); pointer-events: none; } .ds-search-input { width: 100%; min-height: 40px; padding: 0 0.7rem 0 2.2rem; border: 1px solid var(--n-5, #c5cdc0); border-radius: var(--radius-sm, 6px); background: var(--n-0, #ffffff); color: var(--n-10, #13221a); font-family: var(--sans, 'Public Sans', sans-serif); font-size: 0.875rem; transition: border-color var(--t-fast, 150ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), box-shadow var(--t-fast, 150ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); } .ds-search-input::placeholder { color: var(--n-7, #55635a); opacity: 1; } .ds-search-input:focus { outline: none; border-color: var(--accent, #a93b22); box-shadow: 0 0 0 3px var(--accent-soft, #fcf1ee); }"
+    },
+    {
+      "name": "Masthead Navigation",
+      "kind": "nav",
+      "refersTo": "topbar-nav",
+      "description": "56px sticky white topbar pairing the SiteScout crosshair SVG emblem with active vermilion-underlined workspace links.",
+      "html": "<header class=\"ds-topbar\"><div class=\"ds-topbar-left\"><a class=\"ds-brand\" href=\"#\"><svg class=\"ds-brand-mark\" viewBox=\"0 0 32 32\" width=\"24\" height=\"24\" aria-hidden=\"true\"><circle cx=\"16\" cy=\"16\" r=\"7.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" /><path d=\"M16 3.5v5M16 23.5v5M3.5 16h5M23.5 16h5\" stroke=\"#a93b22\" stroke-width=\"2.2\" stroke-linecap=\"round\" /></svg><span>SiteScout</span></a><nav class=\"ds-main-nav\" aria-label=\"Primary\"><a class=\"ds-nav-link ds-active\" href=\"#\">Batches</a><a class=\"ds-nav-link\" href=\"#\">Lists</a></nav></div><span class=\"ds-tagline\">Redesign triage for local business sites</span></header>",
+      "css": ".ds-topbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 56px; padding-inline: 1.5rem; background: var(--n-0, #ffffff); border-bottom: 1px solid var(--n-4, #dce1d7); font-family: var(--sans, 'Public Sans', sans-serif); } .ds-topbar-left { display: flex; align-items: center; gap: 1.25rem; } .ds-brand { display: inline-flex; align-items: center; gap: 0.55rem; color: var(--n-10, #13221a); text-decoration: none; font-weight: 700; font-size: 1.0625rem; letter-spacing: -0.025em; } .ds-main-nav { display: flex; align-items: stretch; gap: 0.25rem; } .ds-nav-link { position: relative; display: inline-flex; align-items: center; min-height: 56px; padding-inline: 0.75rem; color: var(--n-7, #55635a); font-size: 0.9rem; font-weight: 600; text-decoration: none; transition: color var(--t-fast, 150ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); } .ds-nav-link:hover, .ds-nav-link.ds-active { color: var(--n-10, #13221a); } .ds-nav-link.ds-active::after { content: ''; position: absolute; left: 0.5rem; right: 0.5rem; bottom: -1px; height: 2px; background: var(--accent, #a93b22); } .ds-nav-link:focus-visible, .ds-brand:focus-visible { outline: 2px solid var(--accent, #a93b22); outline-offset: 2px; border-radius: 4px; } .ds-tagline { color: var(--n-7, #55635a); font-size: 0.8125rem; white-space: nowrap; }"
+    },
+    {
+      "name": "Ledger Specimen Row",
+      "kind": "card",
+      "refersTo": "ledger-row",
+      "description": "4-column desktop specimen row pairing semantic verdict stamp, inspected circle, monospace host, tabular scores, and Inspect trigger.",
+      "html": "<div class=\"ds-ledger-wrap\"><div class=\"ds-ledger-row ds-is-selected\" tabindex=\"0\"><div class=\"ds-verdict-col\"><span class=\"ds-verdict-badge\">Reach out</span></div><div class=\"ds-site-col\"><span class=\"ds-inspected-dot\" title=\"Inspected\"></span><div class=\"ds-row-title\"><span class=\"ds-row-host\">arngren.net</span></div><span class=\"ds-row-biz\">Arngren Electronics</span><span class=\"ds-row-reason\">Dense multi-column table layout with colliding banner tiles and weak mobile scaling.</span></div><div class=\"ds-score-col\"><span class=\"ds-score-primary\">need 0.91</span><span class=\"ds-score-secondary\">vis 2.1/10</span></div><div class=\"ds-actions-col\"><button class=\"ds-inspect-btn\" type=\"button\"><span>Inspect</span><svg class=\"ds-icon-row\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M7.5 5l5 5-5 5\" /></svg></button><a class=\"ds-open-link\" href=\"#\" aria-label=\"Open in new tab\"><svg class=\"ds-icon-row\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M11 4h5v5M16 4l-7 7M15 11.5v4a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 4 15.5v-8A1.5 1.5 0 0 1 5.5 6h4\" /></svg></a></div></div></div>",
+      "css": ".ds-ledger-wrap { background: var(--n-0, #ffffff); border: 1px solid var(--n-4, #dce1d7); border-radius: var(--radius-lg, 10px); overflow: hidden; font-family: var(--sans, 'Public Sans', sans-serif); font-variant-numeric: tabular-nums; } .ds-ledger-row { display: grid; grid-template-columns: 102px minmax(0, 1fr) auto 128px; align-items: center; gap: 0.85rem; padding: 0.78rem 1rem; background: var(--n-0, #ffffff); cursor: pointer; transition: background-color var(--t-fast, 150ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); } .ds-ledger-row:hover { background: var(--n-1, #f8f9f7); } .ds-ledger-row.ds-is-selected { background: var(--accent-soft, #fcf1ee); } .ds-ledger-row:focus-visible { outline: 2px solid var(--accent, #a93b22); outline-offset: -2px; } .ds-verdict-badge { display: inline-flex; align-items: center; padding: 0.22rem 0.55rem; border: 1px solid var(--good-border, #b4d8c3); border-radius: 4px; background: var(--good-bg, #e7f4ec); color: var(--good, #186340); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; } .ds-site-col { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 0.16rem 0.5rem; align-items: start; min-width: 0; } .ds-inspected-dot { grid-column: 1; grid-row: 1; align-self: center; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--accent, #a93b22); background: var(--accent, #a93b22); } .ds-row-title { grid-column: 2; } .ds-row-host { font-family: var(--mono, 'JetBrains Mono', monospace); font-size: 0.875rem; font-weight: 600; color: var(--n-10, #13221a); } .ds-row-biz { grid-column: 2; font-size: 0.8125rem; font-weight: 500; color: var(--n-8, #34443b); } .ds-row-reason { grid-column: 2; font-size: 0.8125rem; color: var(--n-7, #55635a); } .ds-score-col { display: flex; flex-direction: column; align-items: flex-end; gap: 0.15rem; white-space: nowrap; } .ds-score-primary { font-family: var(--mono, 'JetBrains Mono', monospace); font-size: 0.84rem; font-weight: 600; color: var(--n-10, #13221a); } .ds-score-secondary { font-family: var(--mono, 'JetBrains Mono', monospace); font-size: 0.75rem; color: var(--n-7, #55635a); } .ds-actions-col { display: flex; justify-content: flex-end; gap: 0.35rem; } .ds-inspect-btn, .ds-open-link { display: inline-flex; align-items: center; justify-content: center; gap: 0.3rem; min-height: 34px; padding: 0 0.65rem; border: 1px solid var(--n-4, #dce1d7); border-radius: var(--radius-sm, 6px); background: var(--n-0, #ffffff); color: var(--n-9, #1f2e25); font-family: inherit; font-size: 0.78rem; font-weight: 600; text-decoration: none; cursor: pointer; } .ds-ledger-row.ds-is-selected .ds-inspect-btn { border-color: var(--accent, #a93b22); background: var(--accent, #a93b22); color: var(--n-0, #ffffff); } .ds-open-link:hover { background: var(--n-2, #f3f5f1); border-color: var(--n-5, #c5cdc0); } .ds-icon-row { width: 16px; height: 16px; flex: none; }"
+    },
+    {
+      "name": "Outreach Dossier Pitch Band",
+      "kind": "custom",
+      "refersTo": "pitch-band",
+      "description": "Full-bleed terracotta wash band inside the inspection dossier featuring copyable draft outreach text.",
+      "html": "<div class=\"ds-pitch-band\"><div class=\"ds-pitch-head\"><span class=\"ds-pitch-heading\">Draft opening line (edit before sending)</span><button class=\"ds-pitch-copy-btn\" type=\"button\"><svg class=\"ds-icon-pitch\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M7.5 7.5v-2A1.5 1.5 0 0 1 9 4h6.5A1.5 1.5 0 0 1 17 5.5V12a1.5 1.5 0 0 1-1.5 1.5h-2\" /><path d=\"M4.5 7.5h6A1.5 1.5 0 0 1 12 9v6a1.5 1.5 0 0 1-1.5 1.5h-6A1.5 1.5 0 0 1 3 15V9a1.5 1.5 0 0 1 1.5-1.5Z\" /></svg><span>Copy pitch</span></button></div><p class=\"ds-pitch-text\">Hi — I noticed your catalog layout requires pinch-zooming on mobile; happy to share a crisp 2-screen redesign sketch this week.</p></div>",
+      "css": ".ds-pitch-band { display: flex; flex-direction: column; gap: 0.6rem; padding: 0.9rem 1.1rem; border-top: 1px solid var(--accent-border, #e5b7ab); border-bottom: 1px solid var(--accent-border, #e5b7ab); background: var(--accent-soft, #fcf1ee); font-family: var(--sans, 'Public Sans', sans-serif); } .ds-pitch-head { display: flex; align-items: center; justify-content: space-between; gap: 0.65rem; } .ds-pitch-heading { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent-hover, #8c2e19); } .ds-pitch-copy-btn { display: inline-flex; align-items: center; gap: 0.3rem; min-height: 32px; padding: 0 0.65rem; border: 1px solid var(--accent-border, #e5b7ab); border-radius: var(--radius-sm, 6px); background: var(--n-0, #ffffff); color: var(--accent-hover, #8c2e19); font-family: inherit; font-size: 0.75rem; font-weight: 600; white-space: nowrap; cursor: pointer; } .ds-pitch-copy-btn:hover { border-color: var(--accent, #a93b22); } .ds-pitch-copy-btn:focus-visible { outline: 2px solid var(--accent, #a93b22); outline-offset: 2px; } .ds-pitch-text { margin: 0; font-size: 0.875rem; line-height: 1.55; color: var(--n-10, #13221a); } .ds-icon-pitch { width: 16px; height: 16px; flex: none; }"
+    },
+    {
+      "name": "Unified Control Strip",
+      "kind": "custom",
+      "refersTo": "control-strip",
+      "description": "Sticky workbench strip pairing a 6px progress telemetry bar with a recessed chalk-tint verdict filter bar.",
+      "html": "<section class=\"ds-control-strip\"><div class=\"ds-progress-row\"><div class=\"ds-progress-track-wrap\"><div class=\"ds-progress-track\" role=\"progressbar\" aria-valuenow=\"64\" aria-valuemin=\"0\" aria-valuemax=\"100\"><div class=\"ds-progress-fill\" style=\"--progress: 0.64\"></div></div><span class=\"ds-progress-pct\">64%</span></div><p class=\"ds-progress-summary\">64 / 100 analysed · ~1m 48s left · safe to close this tab.</p></div><div class=\"ds-filter-strip\"><span class=\"ds-strip-pill ds-strip-active\">All 64</span><span class=\"ds-strip-pill\">Reach out 18</span><span class=\"ds-strip-pill\">Maybe 12</span></div></section>",
+      "css": ".ds-control-strip { display: flex; flex-direction: column; background: var(--n-0, #ffffff); border: 1px solid var(--n-4, #dce1d7); border-radius: var(--radius-lg, 10px); overflow: hidden; font-family: var(--sans, 'Public Sans', sans-serif); font-variant-numeric: tabular-nums; } .ds-progress-row { display: flex; flex-direction: column; gap: 0.45rem; padding: 0.75rem 1.15rem; background: var(--n-0, #ffffff); } .ds-progress-track-wrap { display: flex; align-items: center; gap: 0.75rem; } .ds-progress-track { flex: 1 1 auto; height: 6px; border-radius: 999px; background: var(--n-3, #eaede7); overflow: hidden; } .ds-progress-fill { height: 100%; width: 100%; border-radius: inherit; background: var(--accent, #a93b22); transform-origin: left center; transform: scaleX(var(--progress, 0.64)); transition: transform 0.45s var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); } .ds-progress-pct { flex: none; font-family: var(--mono, 'JetBrains Mono', monospace); font-size: 0.8rem; font-weight: 600; color: var(--n-9, #1f2e25); } .ds-progress-summary { margin: 0; font-size: 0.8125rem; color: var(--n-8, #34443b); } .ds-filter-strip { display: flex; align-items: center; gap: 0.4rem; padding: 0.6rem 1.15rem; border-top: 1px solid var(--n-4, #dce1d7); background: var(--n-1, #f8f9f7); } .ds-strip-pill { display: inline-flex; align-items: center; min-height: 32px; padding: 0.15rem 0.65rem; border: 1px solid var(--n-4, #dce1d7); border-radius: 999px; background: var(--n-0, #ffffff); color: var(--n-8, #34443b); font-size: 0.8rem; font-weight: 600; } .ds-strip-pill.ds-strip-active { border-color: var(--n-10, #13221a); background: var(--n-10, #13221a); color: var(--n-0, #ffffff); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Field-Survey Accession Ledger",
+    "overview": "SiteScout treats every scanned business website as a cataloged field-survey specimen rather than a generic SaaS table row. Built for daytime prospecting at a desk and rapid batch checks on mobile, the interface rests on calm sage-chalk paper stock (`#f3f5f1`) paired with crisp white specimen sheets (`#ffffff`) divided by razor-thin `1px` sage hairlines (`#dce1d7`). Deep pine ink (`#13221a`) anchors headings, domain hosts, and tabular telemetry so hundreds of rows can be scanned without eye fatigue.\n\nVisual energy is deliberately rationed for triage speed and outreach execution. One saturated vermilion register (`#a93b22`) marks primary actions, active navigation rules, inspected row indicators, and the editable pitch band inside the sticky inspection dossier, while three calibrated semantic ink triplets distinguish `Reach out`, `Maybe`, and `Site down` verdicts at a glance. The system explicitly rejects dark monitoring-console palettes, stacked ambient drop shadows, nested cards, thick colored side-border callouts, duplicate status banners, and horizontally clipped tables.",
+    "keyCharacteristics": [
+      "**Stepped daylight ledger:** Eleven calibrated chalk-to-pine neutral tones separate canvas, recessed filter wells, track fills, hairline dividers, and ink hierarchy with zero ad-hoc grays.",
+      "**Unclipped master-detail inspection:** Scannable specimen rows stay unclipped across viewports and pair with a sticky right-hand dossier on desktop (`>=1080px`) or a full-height slide-over drawer below `1080px`.",
+      "**Single-strip batch telemetry:** Progress, quota cooldown state, verdict filter tabs, search, and sorting share one sticky control strip rather than scattering duplicate alert bars.",
+      "**Triage-first typographic discipline:** Self-hosted `Public Sans` pairs with `JetBrains Mono` locked to `tabular-nums` so domain strings, need scores, and design grades align vertically across rows."
+    ],
+    "rules": [
+      {
+        "name": "The Stepped Ramp Rule",
+        "body": "Every neutral surface, border, and ink tone comes strictly from the 11-step chalk-to-pine ramp (`#ffffff` to `#13221a`); never introduce off-ramp cool slates or pure `#000000` black.",
+        "section": "colors"
+      },
+      {
+        "name": "The Semantic Ink Triplet Rule",
+        "body": "Status stamps, alerts, and technical checks always pair a dark WCAG AA foreground ink with its matched light wash and `1px` border (`good`, `warn`, `bad`, or `plain`); never place raw saturated text directly on an untinted rule or mismatched tint.",
+        "section": "colors"
+      },
+      {
+        "name": "The One-Accent Action Rule",
+        "body": "Reserve Vermilion Ink (`#a93b22`) strictly for primary conversion actions, active navigation/inspection cues, and the outreach pitch band so urgent leads and primary controls never compete with decorative chrome.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Ledger Rule",
+        "body": "Numeric alignment is mandatory across all rows, score meters, telemetry pills, and percentages via `font-variant-numeric: tabular-nums` on both `Public Sans` and `JetBrains Mono`.",
+        "section": "typography"
+      },
+      {
+        "name": "The Functional Mono Rule",
+        "body": "Apply `JetBrains Mono` solely to URLs, domains, numeric scores, telemetry counts, and timestamps—never as decorative eyebrow labels or body prose.",
+        "section": "typography"
+      },
+      {
+        "name": "The Zero-Clip Responsive Rule",
+        "body": "Never rely on horizontal scrollbars to hide wide table columns; collapse desktop 4-column specimen rows into clean vertical stacks below `720px` and move the split inspector into an `inert`-guarded slide-over drawer below `1080px`.",
+        "section": "layout"
+      },
+      {
+        "name": "The Flat-By-Default Rule",
+        "body": "Resting cards, panels, ledger tables, and desktop split panes carry zero `box-shadow`; depth on the page comes strictly from tonal paper shifts (`#f3f5f1` -> `#ffffff` -> `#f8f9f7`) and `1px` rules.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Zero-Nested-Cards Rule",
+        "body": "Inside an elevated paper sheet or dossier, separate regions using `1px` top borders, edge-to-edge tinted bands, or `1px` gap-ruled grids—never wrap child cards inside parent cards or add thick colored side borders.",
+        "section": "shapes"
+      }
+    ],
+    "dos": [
+      "**Do** build every neutral surface, divider, and ink tone exclusively from the 11-step chalk-to-pine ramp (`#ffffff` through `#13221a`) with `1px solid #dce1d7` rules.",
+      "**Do** keep `font-variant-numeric: tabular-nums` active across all ledger rows, telemetry counts, percentages, and score bars so columns align cleanly.",
+      "**Do** render every UI icon as an inline `20x20` SVG (`stroke-width=\"1.75\"`, `stroke-linecap=\"round\"`, `stroke-linejoin=\"round\"`) inheriting `currentColor`.",
+      "**Do** keep desktop rows unclipped and switch the inspection dossier cleanly between a sticky split pane (`>=1080px`) and an `inert`-guarded slide-over drawer (`<1080px`).",
+      "**Do** enforce `min-height: 44px` on all interactive controls, tabs, selects, and links at tablet and mobile widths (`<=1024px`).",
+      "**Do** preserve user focus inside sticky dossier navigation controls and live regions during 10-second polling updates by updating only changed rows and restoring navigation button focus."
+    ],
+    "donts": [
+      "**Don't** add drop shadows to resting cards, ledger tables, or split inspector panes; reserve `--shadow-elevated` strictly for the mobile slide-over drawer and modal dialogs.",
+      "**Don't** place nested cards inside cards or use `>1px` colored left/right border callouts; use `1px` top rules, edge-to-edge tinted bands, or `1px` gap-ruled grids instead.",
+      "**Don't** insert decorative eyebrows, kickers, or numeric step prefixes above page or panel headings.",
+      "**Don't** duplicate batch progress or cooldown alerts across multiple banners; consolidate all execution state and verdict filtering into the single sticky control strip.",
+      "**Don't** add login screens, session chrome, auto-imports into permanent lists, or third-party CSS/JS build dependencies that break the zero-build plain-HTML/CSS/ES-module architecture."
+    ]
+  }
+}

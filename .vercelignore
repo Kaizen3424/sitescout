@@ -17,3 +17,5 @@ Webshops/
 .pytest_cache/
 urls_work/
 plan/
+.impeccable/
+scratch/
