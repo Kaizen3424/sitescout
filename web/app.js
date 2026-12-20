@@ -45,6 +45,48 @@ const SCORE_LABELS = {
   credibility: "Professional look",
 };
 
+const UNKNOWN_LOC = "__unknown__";
+
+const LOCATION_SOURCE_LABELS = {
+  manual: "manual",
+  csv: "from CSV",
+  jsonld: "from JSON-LD",
+  microdata: "from microdata",
+  postcode: "from postcode",
+  text: "from footer",
+  url: "from URL/title",
+  phone: "from phone code",
+};
+
+const SCORE_METRIC_SHORT = {
+  design: "design",
+  visual: "vis",
+  navigation: "nav",
+  credibility: "cred",
+  need: "need",
+};
+
+const SCORE_PRESETS_10 = [
+  { value: "", label: "Any score" },
+  { value: "lt:3", label: "Below 3" },
+  { value: "lt:4", label: "Below 4" },
+  { value: "lt:5", label: "Below 5" },
+  { value: "lt:6", label: "Below 6" },
+  { value: "lt:7", label: "Below 7" },
+  { value: "gte:7", label: "7 or higher" },
+  { value: "custom", label: "Custom range…" },
+];
+
+const SCORE_PRESETS_NEED = [
+  { value: "", label: "Any need" },
+  { value: "gte:0.2", label: "0.20 or higher" },
+  { value: "gte:0.4", label: "0.40 or higher" },
+  { value: "gte:0.6", label: "0.60 or higher" },
+  { value: "gte:0.8", label: "0.80 or higher" },
+  { value: "lt:0.2", label: "Below 0.20" },
+  { value: "custom", label: "Custom range…" },
+];
+
 const SITE_STATUSES = [
   { key: "new", label: "New", tone: "plain" },
   { key: "contacted", label: "Contacted", tone: "warn" },
@@ -86,6 +128,18 @@ const state = {
   verdict: "",
   query: "",
   sort: "index-asc",
+  region: "",
+  city: "",
+  scoreMetric: "design",
+  scorePreset: "",
+  minScore: null,
+  maxScore: null,
+  maxOp: "lte",
+  facets: null,
+  facetsDone: -1,
+  searchTimer: null,
+  mobileFiltersOpen: false,
+  csvLocationHints: new Map(),
   pageItems: [],
   pageTotal: 0,
   allSummaries: null,
@@ -122,7 +176,15 @@ const listState = {
   query: "",
   verdict: "all",
   status: "all",
+  region: "",
+  city: "",
+  scoreMetric: "design",
+  scorePreset: "",
+  minScore: null,
+  maxScore: null,
+  maxOp: "lte",
   sort: "need-desc",
+  mobileFiltersOpen: false,
   selecting: false,
   selected: new Set(),
 };
@@ -295,6 +357,381 @@ function num(value, digits = 2) {
   return typeof value === "number" && Number.isFinite(value) ? value.toFixed(digits) : "—";
 }
 
+/* ----------------------------------------------------- filtering & facets */
+
+function foldGeo(value) {
+  return String(value ?? "")
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .replace(/['’`]/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function designScore10Of(designQuality) {
+  if (typeof designQuality !== "number" || !Number.isFinite(designQuality)) return null;
+  return Math.round(designQuality * 100) / 10;
+}
+
+function metricValueOf(item, metric = "design") {
+  switch (metric) {
+    case "design":
+      return designScore10Of(item.design_quality ?? item.design);
+    case "visual":
+      return typeof item.visual === "number" && Number.isFinite(item.visual) ? item.visual : null;
+    case "navigation":
+      return typeof item.navigation === "number" && Number.isFinite(item.navigation)
+        ? item.navigation
+        : null;
+    case "credibility":
+      return typeof item.credibility === "number" && Number.isFinite(item.credibility)
+        ? item.credibility
+        : null;
+    case "need": {
+      const value = item.need_score ?? item.need;
+      return typeof value === "number" && Number.isFinite(value) ? value : null;
+    }
+    default:
+      return designScore10Of(item.design_quality ?? item.design);
+  }
+}
+
+function formatLocationShort(item) {
+  const city = item?.city ? String(item.city).trim() : "";
+  const region = item?.region ? String(item.region).trim() : "";
+  if (city && region && foldGeo(city) !== foldGeo(region)) return `${city}, ${region}`;
+  return city || region || "";
+}
+
+function formatLocationFull(loc) {
+  if (!loc) return "";
+  const parts = [];
+  const city = loc.city ? String(loc.city).trim() : "";
+  const region = loc.region ? String(loc.region).trim() : "";
+  const postal = loc.postal_code ?? loc.postalCode ?? "";
+  if (city) parts.push(city);
+  if (region && (!city || foldGeo(region) !== foldGeo(city))) parts.push(region);
+  if (postal) parts.push(String(postal).trim());
+  const base = parts.join(", ");
+  const srcLabel = loc.source ? LOCATION_SOURCE_LABELS[loc.source] : "";
+  if (base && srcLabel) return `${base} (${srcLabel})`;
+  return base;
+}
+
+function parsePresetValue(preset) {
+  if (!preset || preset === "custom") return { minScore: null, maxScore: null, maxOp: "lte" };
+  const [op, raw] = String(preset).split(":");
+  const bound = Number(raw);
+  if (!Number.isFinite(bound)) return { minScore: null, maxScore: null, maxOp: "lte" };
+  if (op === "lt") return { minScore: null, maxScore: bound, maxOp: "lt" };
+  if (op === "lte") return { minScore: null, maxScore: bound, maxOp: "lte" };
+  if (op === "gte") return { minScore: bound, maxScore: null, maxOp: "lte" };
+  return { minScore: null, maxScore: null, maxOp: "lte" };
+}
+
+function inferPresetFromBounds(metric, minScore, maxScore, maxOp) {
+  const hasMin = typeof minScore === "number" && Number.isFinite(minScore);
+  const hasMax = typeof maxScore === "number" && Number.isFinite(maxScore);
+  if (!hasMin && !hasMax) return "";
+  const presets = metric === "need" ? SCORE_PRESETS_NEED : SCORE_PRESETS_10;
+  for (const entry of presets) {
+    if (!entry.value || entry.value === "custom") continue;
+    const parsed = parsePresetValue(entry.value);
+    if (
+      (parsed.minScore ?? null) === (hasMin ? minScore : null) &&
+      (parsed.maxScore ?? null) === (hasMax ? maxScore : null) &&
+      (parsed.maxOp ?? "lte") === (maxOp ?? "lte")
+    ) {
+      return entry.value;
+    }
+  }
+  return "custom";
+}
+
+function syncPresetOptions(metricEl, presetEl, rangeEl, minEl, maxEl, target) {
+  const isNeed = target.scoreMetric === "need";
+  const wanted = isNeed ? SCORE_PRESETS_NEED : SCORE_PRESETS_10;
+  const currentKeys = [...presetEl.options].map((o) => o.value).join("|");
+  const wantedKeys = wanted.map((o) => o.value).join("|");
+  if (currentKeys !== wantedKeys) {
+    clear(presetEl);
+    for (const entry of wanted) {
+      presetEl.append(el("option", { value: entry.value, text: entry.label }));
+    }
+  }
+  metricEl.value = target.scoreMetric || "design";
+  presetEl.value = target.scorePreset || "";
+  const upper = isNeed ? "1" : "10";
+  const step = isNeed ? "0.05" : "0.1";
+  minEl.max = upper;
+  minEl.step = step;
+  maxEl.max = upper;
+  maxEl.step = step;
+  rangeEl.hidden = target.scorePreset !== "custom";
+  if (target.scorePreset === "custom") {
+    if (document.activeElement !== minEl) {
+      minEl.value =
+        target.minScore !== null && target.minScore !== undefined ? String(target.minScore) : "";
+    }
+    if (document.activeElement !== maxEl) {
+      maxEl.value =
+        target.maxScore !== null && target.maxScore !== undefined ? String(target.maxScore) : "";
+    }
+  } else {
+    minEl.value = "";
+    maxEl.value = "";
+  }
+}
+
+function computeFacetData(items) {
+  const regionMap = new Map();
+  const cityMap = new Map();
+  let unknownRegions = 0;
+  let unknownCities = 0;
+  for (const item of items) {
+    const region = item.region ? String(item.region).trim() : "";
+    const city = item.city ? String(item.city).trim() : "";
+    if (!region) {
+      unknownRegions += 1;
+    } else {
+      const rKey = foldGeo(region);
+      const prev = regionMap.get(rKey);
+      if (prev) prev.count += 1;
+      else regionMap.set(rKey, { value: region, count: 1 });
+    }
+    if (!city) {
+      unknownCities += 1;
+    } else {
+      const cKey = `${foldGeo(city)}::${region ? foldGeo(region) : ""}`;
+      const prev = cityMap.get(cKey);
+      if (prev) prev.count += 1;
+      else cityMap.set(cKey, { value: city, region: region || null, count: 1 });
+    }
+  }
+  return {
+    regions: [...regionMap.values()].sort((a, b) => b.count - a.count || a.value.localeCompare(b.value)),
+    cities: [...cityMap.values()].sort((a, b) => b.count - a.count || a.value.localeCompare(b.value)),
+    unknownRegions,
+    unknownCities,
+  };
+}
+
+function populateLocationSelects(regionEl, cityEl, facets, selectedRegion, selectedCity) {
+  const data = facets ?? { regions: [], cities: [], unknownRegions: 0, unknownCities: 0 };
+  const prevR = selectedRegion ?? "";
+  clear(regionEl);
+  regionEl.append(el("option", { value: "", text: "All regions" }));
+  for (const entry of data.regions) {
+    regionEl.append(
+      el("option", { value: entry.value, text: `${entry.value} (${entry.count.toLocaleString()})` }),
+    );
+  }
+  if (data.unknownRegions > 0 || prevR === UNKNOWN_LOC) {
+    regionEl.append(
+      el("option", {
+        value: UNKNOWN_LOC,
+        text: `Unknown (${data.unknownRegions.toLocaleString()})`,
+      }),
+    );
+  }
+  if (prevR && ![...regionEl.options].some((o) => o.value === prevR)) {
+    regionEl.append(el("option", { value: prevR, text: `${prevR} (0)` }));
+  }
+  regionEl.value = prevR;
+
+  // Cascade cities based on selected region.
+  const cityCounts = new Map();
+  let matchingUnknown = 0;
+  for (const entry of data.cities) {
+    if (prevR === UNKNOWN_LOC) {
+      if (entry.region) continue;
+    } else if (prevR) {
+      if (!entry.region || foldGeo(entry.region) !== foldGeo(prevR)) continue;
+    }
+    const cKey = foldGeo(entry.value);
+    const prev = cityCounts.get(cKey);
+    if (prev) prev.count += entry.count;
+    else cityCounts.set(cKey, { value: entry.value, count: entry.count });
+  }
+  if (!prevR) matchingUnknown = data.unknownCities;
+  else if (prevR === UNKNOWN_LOC) matchingUnknown = data.unknownRegions;
+
+  const prevC = selectedCity ?? "";
+  clear(cityEl);
+  cityEl.append(el("option", { value: "", text: "All cities" }));
+  const sortedCities = [...cityCounts.values()].sort(
+    (a, b) => b.count - a.count || a.value.localeCompare(b.value),
+  );
+  for (const entry of sortedCities) {
+    cityEl.append(
+      el("option", { value: entry.value, text: `${entry.value} (${entry.count.toLocaleString()})` }),
+    );
+  }
+  if (matchingUnknown > 0 || prevC === UNKNOWN_LOC) {
+    cityEl.append(
+      el("option", {
+        value: UNKNOWN_LOC,
+        text: `Unknown (${matchingUnknown.toLocaleString()})`,
+      }),
+    );
+  }
+  if (prevC && ![...cityEl.options].some((o) => o.value === prevC)) {
+    cityEl.append(el("option", { value: prevC, text: `${prevC} (0)` }));
+  }
+  cityEl.value = prevC;
+}
+
+function matchesLocationAndScore(item, target) {
+  if (target.region) {
+    if (target.region === UNKNOWN_LOC) {
+      if (item.region && String(item.region).trim() !== "") return false;
+    } else if (!item.region || foldGeo(item.region) !== foldGeo(target.region)) {
+      return false;
+    }
+  }
+  if (target.city) {
+    if (target.city === UNKNOWN_LOC) {
+      if (item.city && String(item.city).trim() !== "") return false;
+    } else if (!item.city || foldGeo(item.city) !== foldGeo(target.city)) {
+      return false;
+    }
+  }
+  const hasMin = typeof target.minScore === "number" && Number.isFinite(target.minScore);
+  const hasMax = typeof target.maxScore === "number" && Number.isFinite(target.maxScore);
+  if (hasMin || hasMax) {
+    const val = metricValueOf(item, target.scoreMetric || "design");
+    if (val === null) return false;
+    if (hasMin && val < target.minScore) return false;
+    if (hasMax) {
+      if (target.maxOp === "lt") {
+        if (!(val < target.maxScore)) return false;
+      } else if (!(val <= target.maxScore)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function countSecondaryFilters(target) {
+  let count = 0;
+  if (target.region) count += 1;
+  if (target.city) count += 1;
+  const hasMin = typeof target.minScore === "number" && Number.isFinite(target.minScore);
+  const hasMax = typeof target.maxScore === "number" && Number.isFinite(target.maxScore);
+  if (hasMin || hasMax) count += 1;
+  return count;
+}
+
+function countAllFilters(target, isList) {
+  let count = countSecondaryFilters(target);
+  if (target.query && target.query.trim()) count += 1;
+  if (isList) {
+    if (target.verdict && target.verdict !== "all") count += 1;
+    if (target.status && target.status !== "all") count += 1;
+  } else if (target.verdict) {
+    count += 1;
+  }
+  return count;
+}
+
+function appendFilterParams(params, target, isList) {
+  if (isList) {
+    if (target.verdict && target.verdict !== "all") params.set("verdict", target.verdict);
+    if (target.status && target.status !== "all") params.set("status", target.status);
+  } else if (target.verdict) {
+    params.set("verdict", target.verdict);
+  }
+  if (target.region) params.set("region", target.region);
+  if (target.city) params.set("city", target.city);
+  const hasMin = typeof target.minScore === "number" && Number.isFinite(target.minScore);
+  const hasMax = typeof target.maxScore === "number" && Number.isFinite(target.maxScore);
+  if (hasMin || hasMax) {
+    params.set("scoreMetric", target.scoreMetric || "design");
+    if (hasMin) params.set("minScore", String(target.minScore));
+    if (hasMax) {
+      params.set("maxScore", String(target.maxScore));
+      if (target.maxOp === "lt") params.set("scoreMaxOp", "lt");
+    }
+  }
+  const q = (target.query ?? "").trim();
+  if (q) params.set("q", q);
+}
+
+function hydrateFiltersFromUrl(target, isList) {
+  const params = new URLSearchParams(location.search);
+  const verdict = (params.get("verdict") ?? "").trim();
+  if (isList) target.verdict = verdict || "all";
+  else target.verdict = verdict || "";
+  if (isList) target.status = (params.get("status") ?? "").trim() || "all";
+  target.region = (params.get("region") ?? "").trim();
+  target.city = (params.get("city") ?? "").trim();
+  target.query = (params.get("q") ?? "").trim();
+  const metricRaw = (params.get("scoreMetric") ?? params.get("metric") ?? "design").trim();
+  target.scoreMetric = ["design", "visual", "navigation", "credibility", "need"].includes(metricRaw)
+    ? metricRaw
+    : "design";
+  const rawMin = params.get("minScore") ?? params.get("min");
+  const rawMax = params.get("maxScore") ?? params.get("max");
+  const minVal = rawMin !== null && rawMin.trim() !== "" ? Number(rawMin) : null;
+  const maxVal = rawMax !== null && rawMax.trim() !== "" ? Number(rawMax) : null;
+  target.minScore = minVal !== null && Number.isFinite(minVal) ? minVal : null;
+  target.maxScore = maxVal !== null && Number.isFinite(maxVal) ? maxVal : null;
+  target.maxOp = (params.get("scoreMaxOp") ?? params.get("maxOp")) === "lt" ? "lt" : "lte";
+  target.scorePreset = inferPresetFromBounds(
+    target.scoreMetric,
+    target.minScore,
+    target.maxScore,
+    target.maxOp,
+  );
+}
+
+function syncFiltersToUrl(target, isList) {
+  const params = new URLSearchParams();
+  appendFilterParams(params, target, isList);
+  const qs = params.toString();
+  const next = qs ? `${location.pathname}?${qs}` : location.pathname;
+  if (next !== `${location.pathname}${location.search}`) {
+    history.replaceState(history.state, "", next);
+  }
+}
+
+function rowScorePair(item, metric) {
+  const d10 = designScore10Of(item.design_quality ?? item.design);
+  const needVal = item.need_score ?? item.need;
+  const visVal = item.visual;
+  const activeVal = metricValueOf(item, metric);
+
+  let primary = "—";
+  if (metric === "visual" || metric === "navigation" || metric === "credibility") {
+    primary =
+      typeof activeVal === "number" ? `${SCORE_METRIC_SHORT[metric]} ${num(activeVal, 1)}/10` : "—";
+  } else if (metric === "need") {
+    primary = typeof needVal === "number" ? `need ${num(needVal)}` : "—";
+  } else if (typeof d10 === "number") {
+    primary = `design ${num(d10, 1)}/10`;
+  } else if (typeof needVal === "number") {
+    primary = `need ${num(needVal)}`;
+  }
+
+  const secondaryBits = [];
+  if (metric === "need") {
+    if (typeof d10 === "number") secondaryBits.push(`design ${num(d10, 1)}`);
+  } else {
+    if (typeof needVal === "number") secondaryBits.push(`need ${num(needVal)}`);
+    if (metric !== "visual" && typeof visVal === "number") secondaryBits.push(`vis ${num(visVal, 1)}`);
+  }
+  if (typeof item.needDelta === "number" && item.needDelta !== 0) {
+    secondaryBits.push(`${item.needDelta > 0 ? "+" : "-"}${num(Math.abs(item.needDelta))}`);
+  }
+  return {
+    primary,
+    secondary: secondaryBits.join(" · "),
+    compact: [primary, ...secondaryBits].filter((x) => x && x !== "—").join(" · ") || "—",
+  };
+}
+
 function showBox(id, message) {
   const box = $(id);
   if (!box) return;
@@ -360,6 +797,15 @@ function estimateRuntimeText(count) {
   return m ? `~${h}h ${m}m` : `~${h}h`;
 }
 
+function urlHintKey(value) {
+  return String(value ?? "")
+    .trim()
+    .replace(TRIM_EDGES, "")
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/$/, "");
+}
+
 function updateCount() {
   const { urls, bad } = readForm();
   const limit = appConfig.maxUrls;
@@ -367,11 +813,23 @@ function updateCount() {
   count.textContent = `${urls.length.toLocaleString()} / ${limit.toLocaleString()}`;
   count.classList.toggle("over", urls.length > limit);
 
+  let matchedHints = 0;
+  if (state.csvLocationHints && state.csvLocationHints.size > 0) {
+    for (const u of urls) {
+      if (state.csvLocationHints.has(urlHintKey(u))) matchedHints += 1;
+    }
+  }
+
   const estimate = $("credit-estimate");
   if (urls.length > 0 && urls.length <= limit) {
-    estimate.textContent = `~${urls.length.toLocaleString()} Firecrawl ${
-      urls.length === 1 ? "credit" : "credits"
-    } · ${estimateRuntimeText(urls.length)}`;
+    const bits = [
+      `~${urls.length.toLocaleString()} Firecrawl ${urls.length === 1 ? "credit" : "credits"}`,
+      estimateRuntimeText(urls.length),
+    ];
+    if (matchedHints > 0) {
+      bits.push(`${matchedHints.toLocaleString()} with location hints`);
+    }
+    estimate.textContent = bits.join(" · ");
     estimate.hidden = false;
   } else {
     estimate.hidden = true;
@@ -558,7 +1016,7 @@ function goHome(push = true) {
   $("urls").focus({ preventScroll: true });
 }
 
-function openJob(id, { push = false } = {}) {
+function openJob(id, { push = false, hydrateQuery = false } = {}) {
   if (!id) return;
   const changed = state.jobId !== id;
   state.jobId = id;
@@ -578,8 +1036,28 @@ function openJob(id, { push = false } = {}) {
     state.lastDoneFetched = -1;
     state.offset = 0;
     state.verdict = "";
+    state.facets = null;
+    state.facetsDone = -1;
     state.notice = null;
     resetJobView();
+    if (hydrateQuery) {
+      hydrateFiltersFromUrl(state, false);
+      $("search").value = state.query;
+      $("verdict-filter").value = state.verdict;
+      syncPresetOptions(
+        $("score-metric"),
+        $("score-preset"),
+        $("job-score-range"),
+        $("score-min"),
+        $("score-max"),
+        state,
+      );
+      if (countSecondaryFilters(state) > 0) {
+        state.mobileFiltersOpen = true;
+        $("job-facets-row").classList.add("is-open");
+        $("job-filters-toggle").setAttribute("aria-expanded", "true");
+      }
+    }
   }
   setView("job");
   if (push) history.pushState({ view: "job", id }, "", `/j/${id}`);
@@ -619,6 +1097,27 @@ function resetJobView() {
   state.query = "";
   state.verdict = "";
   state.sort = "index-asc";
+  state.region = "";
+  state.city = "";
+  state.scoreMetric = "design";
+  state.scorePreset = "";
+  state.minScore = null;
+  state.maxScore = null;
+  state.maxOp = "lte";
+  state.mobileFiltersOpen = false;
+  $("job-facets-row").classList.remove("is-open");
+  $("job-filters-toggle").setAttribute("aria-expanded", "false");
+  syncPresetOptions(
+    $("score-metric"),
+    $("score-preset"),
+    $("job-score-range"),
+    $("score-min"),
+    $("score-max"),
+    state,
+  );
+  populateLocationSelects($("region-filter"), $("city-filter"), null, "", "");
+  $("job-match-count").textContent = "";
+  $("job-clear-filters").hidden = true;
   closeJobDossier(false);
 }
 
@@ -891,9 +1390,62 @@ function applyVerdictFilter(verdictKey) {
   state.verdict = verdictKey;
   $("verdict-filter").value = verdictKey;
   state.offset = 0;
-  state.allSummaries = null;
   if (state.job) renderTotals(state.job);
-  fetchResultsPage();
+  syncFiltersToUrl(state, false);
+  if (state.allSummaries !== null && state.job) {
+    renderResults(state.job);
+  } else {
+    fetchResultsPage();
+  }
+}
+
+function updateJobFilterControls(doneCount, matchedCount) {
+  const facetSource = state.allSummaries !== null ? computeFacetData(state.allSummaries) : state.facets;
+  populateLocationSelects($("region-filter"), $("city-filter"), facetSource, state.region, state.city);
+  syncPresetOptions(
+    $("score-metric"),
+    $("score-preset"),
+    $("job-score-range"),
+    $("score-min"),
+    $("score-max"),
+    state,
+  );
+  const totalActive = countAllFilters(state, false);
+  const secActive = countSecondaryFilters(state);
+  const matchNode = $("job-match-count");
+  if (doneCount > 0) {
+    matchNode.textContent =
+      totalActive > 0
+        ? `${matchedCount.toLocaleString()} / ${doneCount.toLocaleString()} match`
+        : `${doneCount.toLocaleString()} total`;
+  } else {
+    matchNode.textContent = "";
+  }
+  $("job-clear-filters").hidden = totalActive === 0;
+  const toggle = $("job-filters-toggle");
+  toggle.textContent = secActive > 0 ? `Filters (${secActive})` : "Filters";
+}
+
+function resetJobFilters() {
+  state.verdict = "";
+  state.query = "";
+  state.region = "";
+  state.city = "";
+  state.scoreMetric = "design";
+  state.scorePreset = "";
+  state.minScore = null;
+  state.maxScore = null;
+  state.maxOp = "lte";
+  state.offset = 0;
+  $("search").value = "";
+  $("verdict-filter").value = "";
+  if (state.job) renderTotals(state.job);
+  syncFiltersToUrl(state, false);
+  if (state.allSummaries !== null && state.job) {
+    renderResults(state.job);
+  } else {
+    fetchResultsPage();
+  }
 }
 
 function renderJobFoot(job) {
@@ -916,7 +1468,11 @@ async function fetchResultsPage() {
     offset: String(state.offset),
     limit: String(PAGE_SIZE),
   });
-  if (state.verdict) params.set("verdict", state.verdict);
+  appendFilterParams(params, state, false);
+  const doneNow = Number(state.job?.done) || 0;
+  if (state.facets === null || state.facetsDone !== doneNow) {
+    params.set("facets", "1");
+  }
 
   try {
     const result = await api(`/v1/jobs/${encodeURIComponent(id)}/results?${params.toString()}`);
@@ -927,6 +1483,10 @@ async function fetchResultsPage() {
     }
     state.pageItems = Array.isArray(result.data.results) ? result.data.results : [];
     state.pageTotal = Number(result.data.total ?? state.pageItems.length) || 0;
+    if (result.data.facets) {
+      state.facets = result.data.facets;
+      state.facetsDone = doneNow;
+    }
     showBox("job-error", "");
     if (state.job) renderResults(state.job);
     return true;
@@ -951,11 +1511,15 @@ async function loadAllSummaries() {
     for (;;) {
       if (state.jobId !== id) return false;
       const params = new URLSearchParams({ offset: String(offset), limit: "100" });
-      if (state.verdict) params.set("verdict", state.verdict);
+      if (offset === 0) params.set("facets", "1");
       const res = await api(`/v1/jobs/${encodeURIComponent(id)}/results?${params.toString()}`);
       if (!res.ok || !res.data) {
         showBox("job-error", apiErrorMessage(res, "Could not load all website summaries."));
         return false;
+      }
+      if (res.data.facets) {
+        state.facets = res.data.facets;
+        state.facetsDone = Number(state.job?.done) || collected.length;
       }
       const chunk = Array.isArray(res.data.results) ? res.data.results : [];
       collected.push(...chunk);
@@ -1018,6 +1582,8 @@ function matchesSummaryQuery(item, query) {
     item.final_url,
     item.business_name,
     item.business_title,
+    item.city,
+    item.region,
     item.category,
     item.platform,
     item.reason,
@@ -1058,7 +1624,16 @@ function renderResults(job) {
   const doneCount = Number(job.done) || 0;
   const source = state.allSummaries ?? state.pageItems;
   const query = state.query.trim().toLowerCase();
-  const filtered = sortedSummaries(source.filter((item) => matchesSummaryQuery(item, query)));
+  const filtered = sortedSummaries(
+    state.allSummaries !== null
+      ? source.filter(
+          (item) =>
+            (!state.verdict || item.verdict === state.verdict) &&
+            matchesLocationAndScore(item, state) &&
+            matchesSummaryQuery(item, query),
+        )
+      : source,
+  );
 
   let pageRows = filtered;
   let totalForPager = state.pageTotal;
@@ -1068,6 +1643,8 @@ function renderResults(job) {
     pageRows = filtered.slice(state.offset, state.offset + PAGE_SIZE);
   }
   state.visibleRows = pageRows;
+
+  updateJobFilterControls(doneCount, totalForPager);
 
   const listNode = $("results");
   const existingChildren = [...listNode.children];
@@ -1084,6 +1661,13 @@ function renderResults(job) {
       li.classList.toggle("is-seen", isSeen);
       const btn = li.querySelector(".row-inspect-btn");
       if (btn) btn.setAttribute("aria-expanded", isSelected ? "true" : "false");
+      const scorePair = rowScorePair(item, state.scoreMetric);
+      const pri = li.querySelector(".score-primary");
+      const sec = li.querySelector(".score-secondary");
+      const mob = li.querySelector(".row-mobile-score");
+      if (pri && pri.textContent !== scorePair.primary) pri.textContent = scorePair.primary;
+      if (sec && sec.textContent !== scorePair.secondary) sec.textContent = scorePair.secondary;
+      if (mob && mob.textContent !== scorePair.compact) mob.textContent = scorePair.compact;
     });
   } else {
     clear(listNode);
@@ -1120,14 +1704,11 @@ function renderResults(job) {
         ? "This batch has no saved reports."
         : "Waiting for the first site to finish. Reports appear here automatically as chunks complete.";
     empty.hidden = false;
-  } else if (source.length === 0 && state.verdict) {
-    empty.textContent = "No reports match this verdict filter.";
-    empty.hidden = false;
   } else if (pageRows.length === 0) {
     empty.textContent =
-      state.allSummaries === null && state.pageTotal > state.pageItems.length
-        ? `No matches on this page. Click “Load all ${doneCount.toLocaleString()}” to search the full batch.`
-        : "No websites match this filter.";
+      state.region && state.region !== UNKNOWN_LOC
+        ? `No websites match ${state.city ? `${state.city}, ` : ""}${state.region} with the current filters. Try Clear filters.`
+        : "No websites match these filters. Try Clear filters.";
     empty.hidden = false;
   } else {
     empty.hidden = true;
@@ -1202,12 +1783,9 @@ function summaryRowNode(item) {
   const url = item.final_url || item.input_url || "";
   const isSelected = state.selectedIndex === item.index;
   const isSeen = state.seenIndices.has(item.index);
-  const hasScore = typeof item.need_score === "number";
-  const needText = hasScore ? `need ${num(item.need_score)}` : "—";
-  const visText = typeof item.visual === "number" ? `vis ${num(item.visual, 1)}/10` : "";
-  const compactScore = hasScore
-    ? `need ${num(item.need_score)}${typeof item.visual === "number" ? ` · vis ${num(item.visual, 1)}` : ""}`
-    : "—";
+  const scores = rowScorePair(item, state.scoreMetric);
+  const locText = formatLocationShort(item);
+  const bizLine = [item.business_name, locText].filter(Boolean).join(" · ");
 
   const inspectBtn = el(
     "button",
@@ -1260,7 +1838,7 @@ function summaryRowNode(item) {
     el("div", { class: "ledger-row-inner" }, [
       el("div", { class: "row-verdict-col" }, [
         el("span", { class: "verdict-badge", "data-tone": verdict.tone, text: verdict.label }),
-        el("span", { class: "row-mobile-score mono", text: compactScore }),
+        el("span", { class: "row-mobile-score mono", text: scores.compact }),
       ]),
       el("div", { class: "row-site-col" }, [
         el("span", {
@@ -1270,14 +1848,18 @@ function summaryRowNode(item) {
         el("div", { class: "row-title-line" }, [
           el("span", { class: "row-host", text: hostOf(url), title: url }),
         ]),
-        item.business_name
-          ? el("span", { class: "row-biz", text: item.business_name })
+        bizLine
+          ? el("span", { class: "row-biz" }, [
+              item.business_name ? document.createTextNode(item.business_name) : null,
+              item.business_name && locText ? document.createTextNode(" · ") : null,
+              locText ? el("span", { class: "row-location", text: locText }) : null,
+            ])
           : null,
         el("span", { class: "row-reason", text: item.reason || "—", title: item.reason || "" }),
       ]),
       el("div", { class: "row-score-col" }, [
-        el("span", { class: "score-primary", text: needText }),
-        visText ? el("span", { class: "score-secondary", text: visText }) : null,
+        el("span", { class: "score-primary", text: scores.primary }),
+        scores.secondary ? el("span", { class: "score-secondary", text: scores.secondary }) : null,
       ]),
       el("div", { class: "row-actions-col" }, [inspectBtn, openLink]),
     ]),
@@ -1409,7 +1991,7 @@ function renderJobDossier() {
 
   let bodyChildren;
   if (report) {
-    bodyChildren = resultSections(report);
+    bodyChildren = resultSections(report, item ? { city: item.city, region: item.region, postal_code: item.postal_code, source: item.location_source } : null);
   } else if (err) {
     bodyChildren = [el("div", { class: "alert-box", "data-tone": "bad", role: "alert", text: err })];
   } else {
@@ -1419,7 +2001,7 @@ function renderJobDossier() {
   replaceDossierContent(host, head, bodyChildren);
 }
 
-function resultSections(report) {
+function resultSections(report, fallbackLocation = null) {
   const sections = [];
 
   const opening = report.outreach?.opening_line;
@@ -1489,6 +2071,8 @@ function resultSections(report) {
     );
   }
   if (report.signals?.platform) meta.push(kv("Platform", humanLabel(report.signals.platform)));
+  const locFormatted = formatLocationFull(report.location ?? report.signals?.location ?? fallbackLocation);
+  if (locFormatted) meta.push(kv("Location", locFormatted));
   if (report.analyzed_at) meta.push(kv("Analysed", formatDate(report.analyzed_at)));
   if (meta.length > 0) {
     sections.push(el("dl", { class: "metrics-grid" }, meta));
@@ -1712,9 +2296,18 @@ async function submitBatch(event) {
   button.textContent = "Saving batch…";
 
   try {
+    const locations = {};
+    if (state.csvLocationHints && state.csvLocationHints.size > 0) {
+      for (const u of urls) {
+        const hit = state.csvLocationHints.get(urlHintKey(u));
+        if (hit) locations[u] = hit;
+      }
+    }
+    const payload = { urls, fresh: $("fresh").checked };
+    if (Object.keys(locations).length > 0) payload.locations = locations;
     const result = await api("/v1/jobs", {
       method: "POST",
-      body: JSON.stringify({ urls, fresh: $("fresh").checked }),
+      body: JSON.stringify(payload),
     });
     if (!result.ok) {
       const retryAfter = result.data?.retry_after_s;
@@ -1729,6 +2322,7 @@ async function submitBatch(event) {
     }
     const notice = result.data.warning ?? null;
     $("urls").value = "";
+    state.csvLocationHints.clear();
     updateCount();
     openJob(job.id, { push: true });
     state.notice = notice;
@@ -1913,21 +2507,105 @@ async function retryJob() {
   }
 }
 
+function detectDelimiter(line) {
+  let commas = 0;
+  let semis = 0;
+  let tabs = 0;
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') inQuotes = !inQuotes;
+    else if (!inQuotes) {
+      if (ch === ",") commas += 1;
+      else if (ch === ";") semis += 1;
+      else if (ch === "\t") tabs += 1;
+    }
+  }
+  if (tabs >= semis && tabs >= commas && tabs > 0) return "\t";
+  if (semis > commas) return ";";
+  return ",";
+}
+
+function parseDelimitedLine(line, delimiter) {
+  const fields = [];
+  let current = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') {
+        current += '"';
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        current += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      fields.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  fields.push(current.trim());
+  return fields;
+}
+
 function loadFile(file) {
   if (!file) return;
   const reader = new FileReader();
   reader.addEventListener("load", () => {
-    const text = String(reader.result ?? "");
-    let rows = text
-      .split(/\r?\n/)
-      .map((line) => line.split(/[,;\t]/)[0].replace(/^["']|["']$/g, "").trim())
-      .filter(Boolean);
-    if (
-      rows.length > 0 &&
-      /^(url|urls|website|websites|domain|domains|site|sites|host)$/i.test(rows[0])
-    ) {
-      rows = rows.slice(1);
+    const rawText = String(reader.result ?? "").replace(/^\uFEFF/, "");
+    const lines = rawText.split(/\r?\n/).filter((line) => line.trim() !== "");
+    if (lines.length === 0) {
+      showFormError("That file has no website addresses in it.");
+      return;
     }
+    const delimiter = detectDelimiter(lines[0]);
+    const firstCols = parseDelimitedLine(lines[0], delimiter);
+    const normHead = (h) => h.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+    const headers = firstCols.map(normHead);
+
+    const urlIdx = headers.findIndex((h) =>
+      /^(url|urls|website|websites|domain|domains|site|sites|host)$/.test(h),
+    );
+    const cityIdx = headers.findIndex((h) => /^(city|plaats|stad|gemeente|town|locality)$/.test(h));
+    const regionIdx = headers.findIndex((h) => /^(region|province|provincie|state)$/.test(h));
+    const postalIdx = headers.findIndex((h) => /^(postal_code|postcode|zip|zipcode)$/.test(h));
+    const countryIdx = headers.findIndex((h) => /^(country|land)$/.test(h));
+    const hasHeader = urlIdx >= 0;
+
+    const dataLines = hasHeader ? lines.slice(1) : lines;
+    const addrCol = hasHeader ? urlIdx : 0;
+    const rows = [];
+    let hintsAdded = 0;
+
+    for (const line of dataLines) {
+      const cols = parseDelimitedLine(line, delimiter);
+      const addr = (cols[addrCol] ?? "").replace(/^["']|["']$/g, "").trim();
+      if (!addr) continue;
+      rows.push(addr);
+
+      if (hasHeader && (cityIdx >= 0 || regionIdx >= 0 || postalIdx >= 0 || countryIdx >= 0)) {
+        const city = cityIdx >= 0 ? (cols[cityIdx] ?? "").trim() : "";
+        const region = regionIdx >= 0 ? (cols[regionIdx] ?? "").trim() : "";
+        const postalCode = postalIdx >= 0 ? (cols[postalIdx] ?? "").trim() : "";
+        const country = countryIdx >= 0 ? (cols[countryIdx] ?? "").trim() : "";
+        if (city || region || postalCode || country) {
+          state.csvLocationHints.set(urlHintKey(addr), {
+            ...(city ? { city } : {}),
+            ...(region ? { region } : {}),
+            ...(postalCode ? { postal_code: postalCode } : {}),
+            ...(country ? { country } : {}),
+          });
+          hintsAdded += 1;
+        }
+      }
+    }
+
     if (rows.length === 0) {
       showFormError("That file has no website addresses in it.");
       return;
@@ -2280,7 +2958,7 @@ function renderLists() {
 
 /* ---------------------------------------------------------------- one list */
 
-async function openList(id, { push = false } = {}) {
+async function openList(id, { push = false, hydrateQuery = false } = {}) {
   stopPolling();
   stopCountdownLoop();
   state.jobId = null;
@@ -2299,8 +2977,34 @@ async function openList(id, { push = false } = {}) {
   listState.query = "";
   listState.verdict = "all";
   listState.status = "all";
+  listState.region = "";
+  listState.city = "";
+  listState.scoreMetric = "design";
+  listState.scorePreset = "";
+  listState.minScore = null;
+  listState.maxScore = null;
+  listState.maxOp = "lte";
   listState.sort = "need-desc";
   resetListView();
+  if (hydrateQuery) {
+    hydrateFiltersFromUrl(listState, true);
+    $("list-search").value = listState.query;
+    $("list-verdict").value = listState.verdict;
+    $("list-status").value = listState.status;
+    syncPresetOptions(
+      $("list-score-metric"),
+      $("list-score-preset"),
+      $("list-score-range"),
+      $("list-score-min"),
+      $("list-score-max"),
+      listState,
+    );
+    if (countSecondaryFilters(listState) > 0) {
+      listState.mobileFiltersOpen = true;
+      $("list-facets-row").classList.add("is-open");
+      $("list-filters-toggle").setAttribute("aria-expanded", "true");
+    }
+  }
   setView("list");
   if (push) history.pushState({ view: "list", id }, "", `/l/${encodeURIComponent(id)}`);
   await loadList(id);
@@ -2333,6 +3037,20 @@ function resetListView() {
   $("list-verdict").value = "all";
   $("list-status").value = "all";
   $("list-sort").value = "need-desc";
+  listState.mobileFiltersOpen = false;
+  $("list-facets-row").classList.remove("is-open");
+  $("list-filters-toggle").setAttribute("aria-expanded", "false");
+  syncPresetOptions(
+    $("list-score-metric"),
+    $("list-score-preset"),
+    $("list-score-range"),
+    $("list-score-min"),
+    $("list-score-max"),
+    listState,
+  );
+  populateLocationSelects($("list-region"), $("list-city"), null, "", "");
+  $("list-match-count").textContent = "";
+  $("list-clear-filters").hidden = true;
   closeListDossier(false);
 }
 
@@ -2430,6 +3148,7 @@ function renderListTotals() {
           $("list-verdict").value = key;
           renderListTotals();
           renderListSites();
+          syncFiltersToUrl(listState, true);
         },
       },
       [
@@ -2456,6 +3175,9 @@ function siteHaystack(site) {
     site.inputUrl,
     site.name,
     site.title,
+    site.city,
+    site.region,
+    site.postalCode,
     site.category,
     site.era,
     site.platform,
@@ -2481,6 +3203,7 @@ function visibleSites() {
       return false;
     }
     if (listState.status !== "all" && (site.status ?? "new") !== listState.status) return false;
+    if (!matchesLocationAndScore(site, listState)) return false;
     if (query && !siteHaystack(site).includes(query)) return false;
     return true;
   });
@@ -2517,12 +3240,65 @@ function visibleSites() {
   return sites;
 }
 
+function updateListFilterControls(totalCount, matchedCount) {
+  const facets = computeFacetData(listState.sites);
+  populateLocationSelects($("list-region"), $("list-city"), facets, listState.region, listState.city);
+  syncPresetOptions(
+    $("list-score-metric"),
+    $("list-score-preset"),
+    $("list-score-range"),
+    $("list-score-min"),
+    $("list-score-max"),
+    listState,
+  );
+  const totalActive = countAllFilters(listState, true);
+  const secActive = countSecondaryFilters(listState);
+  const matchNode = $("list-match-count");
+  if (totalCount > 0) {
+    matchNode.textContent =
+      totalActive > 0
+        ? `${matchedCount.toLocaleString()} / ${totalCount.toLocaleString()} match`
+        : `${totalCount.toLocaleString()} total`;
+  } else {
+    matchNode.textContent = "";
+  }
+  $("list-clear-filters").hidden = totalActive === 0;
+  const toggle = $("list-filters-toggle");
+  toggle.textContent = secActive > 0 ? `Filters (${secActive})` : "Filters";
+  const exportBtn = $("list-export");
+  if (exportBtn && !exportBtn.hidden) {
+    exportBtn.textContent =
+      totalActive > 0 ? `Export CSV (${matchedCount.toLocaleString()})` : "Export CSV";
+  }
+}
+
+function resetListFilters() {
+  listState.verdict = "all";
+  listState.status = "all";
+  listState.query = "";
+  listState.region = "";
+  listState.city = "";
+  listState.scoreMetric = "design";
+  listState.scorePreset = "";
+  listState.minScore = null;
+  listState.maxScore = null;
+  listState.maxOp = "lte";
+  $("list-search").value = "";
+  $("list-verdict").value = "all";
+  $("list-status").value = "all";
+  renderListTotals();
+  renderListSites();
+  syncFiltersToUrl(listState, true);
+}
+
 function renderListSites() {
   const host = $("list-sites");
   clear(host);
   const visible = visibleSites();
   listState.visibleSitesCache = visible;
   for (const site of visible) host.append(siteNode(site));
+
+  updateListFilterControls(listState.sites.length, visible.length);
 
   $("list-toolbar").hidden = listState.sites.length === 0;
   $("list-wrap").hidden = visible.length === 0;
@@ -2534,7 +3310,10 @@ function renderListSites() {
       : "This list is empty.";
     empty.hidden = false;
   } else if (visible.length === 0) {
-    empty.textContent = "No websites match these filters.";
+    empty.textContent =
+      listState.region && listState.region !== UNKNOWN_LOC
+        ? `No websites match ${listState.city ? `${listState.city}, ` : ""}${listState.region} with the current filters. Try Clear filters.`
+        : "No websites match these filters. Try Clear filters.";
     empty.hidden = false;
   } else {
     empty.hidden = true;
@@ -2604,13 +3383,9 @@ function siteNode(site) {
     picker = el("span", { class: "pick-box", onclick: (event) => event.stopPropagation() }, box);
   }
 
-  const needText = typeof site.need === "number" ? `need ${num(site.need)}` : "—";
-  const visBits = [];
-  if (typeof site.visual === "number") visBits.push(`vis ${num(site.visual, 1)}/10`);
-  if (typeof site.needDelta === "number" && site.needDelta !== 0) {
-    visBits.push(`${site.needDelta > 0 ? "+" : "-"}${num(Math.abs(site.needDelta))}`);
-  }
-  const compactScore = [needText, ...visBits].join(" · ");
+  const scores = rowScorePair(site, listState.scoreMetric);
+  const locText = formatLocationShort(site);
+  const bizTitle = site.name || site.title || "";
 
   const inspectBtn = el(
     "button",
@@ -2665,7 +3440,7 @@ function siteNode(site) {
           picker,
           el("span", { class: "verdict-badge", "data-tone": verdict.tone, text: verdict.label }),
         ]),
-        el("span", { class: "row-mobile-score mono", text: compactScore }),
+        el("span", { class: "row-mobile-score mono", text: scores.compact }),
       ]),
       el("div", { class: "row-site-col" }, [
         el("div", { class: "row-title-line" }, [
@@ -2681,8 +3456,12 @@ function siteNode(site) {
               })
             : null,
         ]),
-        site.name || site.title
-          ? el("span", { class: "row-biz", text: site.name || site.title })
+        bizTitle || locText
+          ? el("span", { class: "row-biz" }, [
+              bizTitle ? document.createTextNode(bizTitle) : null,
+              bizTitle && locText ? document.createTextNode(" · ") : null,
+              locText ? el("span", { class: "row-location", text: locText }) : null,
+            ])
           : null,
         el("span", {
           class: "row-reason",
@@ -2693,8 +3472,8 @@ function siteNode(site) {
         }),
       ]),
       el("div", { class: "row-score-col" }, [
-        el("span", { class: "score-primary", text: needText }),
-        visBits.length ? el("span", { class: "score-secondary", text: visBits.join(" · ") }) : null,
+        el("span", { class: "score-primary", text: scores.primary }),
+        scores.secondary ? el("span", { class: "score-secondary", text: scores.secondary }) : null,
       ]),
       el("div", { class: "row-actions-col" }, [inspectBtn, openLink]),
     ]),
@@ -2831,8 +3610,16 @@ function renderListDossier() {
     parts = [];
     if (listState.owner) parts.push(siteEditor(detail.summary));
     parts.push(historyBlock(detail.history, detail.summary.runs));
-    if (detail.report) parts.push(...resultSections(detail.report));
-    else {
+    if (detail.report) {
+      parts.push(
+        ...resultSections(detail.report, {
+          city: detail.summary.city,
+          region: detail.summary.region,
+          postal_code: detail.summary.postalCode,
+          source: detail.summary.locationSource,
+        }),
+      );
+    } else {
       parts.push(
         el("p", {
           class: "hint",
@@ -2862,8 +3649,24 @@ function siteEditor(site) {
     id: "list-site-tags",
     name: "tags",
     value: (site.tags ?? []).join(", "),
-    placeholder: "bakery, amsterdam",
+    placeholder: "bakery, overijssel",
     "aria-label": "Tags, comma separated",
+  });
+
+  const city = textInput({
+    id: "list-site-city",
+    name: "city",
+    value: site.city ?? "",
+    placeholder: "Zwolle",
+    "aria-label": "City",
+  });
+
+  const region = textInput({
+    id: "list-site-region",
+    name: "region",
+    value: site.region ?? "",
+    placeholder: "Overijssel",
+    "aria-label": "Region or province",
   });
 
   const notes = el("textarea", {
@@ -2878,12 +3681,16 @@ function siteEditor(site) {
 
   const note = el("span", { class: "hint save-note", "aria-live": "polite" });
   const save = el("button", { class: "btn btn-primary btn-sm", type: "button", text: "Save outreach" });
-  save.addEventListener("click", () => saveSite(site, { status, notes, tags, save, note }));
+  save.addEventListener("click", () => saveSite(site, { status, notes, tags, city, region, save, note }));
 
   return el("div", { class: "site-editor" }, [
     el("div", { class: "editor-row" }, [
       el("label", { class: "editor-field" }, [el("span", { text: "Outreach status" }), status]),
       el("label", { class: "editor-field" }, [el("span", { text: "Tags" }), tags]),
+    ]),
+    el("div", { class: "editor-row even" }, [
+      el("label", { class: "editor-field" }, [el("span", { text: "City" }), city]),
+      el("label", { class: "editor-field" }, [el("span", { text: "Region / province" }), region]),
     ]),
     el("label", { class: "editor-field" }, [el("span", { text: "Notes" }), notes]),
     el("div", { class: "editor-foot" }, [note, save]),
@@ -2904,6 +3711,8 @@ async function saveSite(site, controls) {
       .split(",")
       .map((tag) => tag.trim())
       .filter(Boolean),
+    city: controls.city.value.trim(),
+    region: controls.region.value.trim(),
   };
 
   const result = await listApi(
@@ -2927,6 +3736,8 @@ async function saveSite(site, controls) {
   controls.note.textContent = `Saved ${shortTime(new Date())}`;
   syncSiteRow(updated);
   renderListTotals();
+  updateListFilterControls(listState.sites.length, visibleSites().length);
+  if (listState.selectedKey === updated.key) renderListDossier();
 }
 
 function syncSiteRow(site) {
@@ -3000,7 +3811,58 @@ function renderBulk() {
   $("list-select").textContent = listState.selecting ? "Stop selecting" : "Select";
   $("bulk-count").textContent = `${listState.selected.size} selected`;
   $("bulk-apply").disabled = listState.selected.size === 0;
+  $("bulk-location").disabled = listState.selected.size === 0;
   $("bulk-remove").disabled = listState.selected.size === 0;
+}
+
+function bulkLocation() {
+  const list = listState.list;
+  const keys = [...listState.selected];
+  if (!list || keys.length === 0) return;
+  const regionInput = textInput({ placeholder: "Overijssel (leave blank to keep)" });
+  const cityInput = textInput({ placeholder: "Zwolle (leave blank to keep)" });
+  const which = `${keys.length} ${keys.length === 1 ? "site" : "sites"}`;
+  openModal({
+    title: `Set location for ${which}`,
+    body: [
+      el("p", {
+        class: "hint",
+        text: "Updated sites are locked as manual overrides so future re-imports will not overwrite them.",
+      }),
+      field("Region / province", regionInput),
+      field("City", cityInput),
+    ],
+    actions: [
+      { label: "Cancel" },
+      {
+        label: "Apply location",
+        kind: "primary",
+        onClick: async () => {
+          const region = regionInput.value.trim();
+          const city = cityInput.value.trim();
+          if (!region && !city) {
+            modalError("Enter a region or city to apply.");
+            return false;
+          }
+          const payload = { action: "location", keys };
+          if (region) payload.region = region;
+          if (city) payload.city = city;
+          const result = await listApi(`/v1/lists/${encodeURIComponent(list.id)}/bulk`, {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+          if (!result.ok) {
+            modalError(apiErrorMessage(result, "Could not update location."));
+            return false;
+          }
+          listState.selected.clear();
+          listState.selecting = false;
+          await loadList(list.id);
+        },
+      },
+    ],
+  });
+  regionInput.focus();
 }
 
 async function bulkStatus() {
@@ -3477,7 +4339,11 @@ async function exportCsv() {
   const button = $("list-export");
   button.disabled = true;
   try {
-    const response = await fetch(`/v1/lists/${encodeURIComponent(list.id)}/export.csv`, {
+    const params = new URLSearchParams();
+    appendFilterParams(params, listState, true);
+    const qs = params.toString();
+    const url = `/v1/lists/${encodeURIComponent(list.id)}/export.csv${qs ? `?${qs}` : ""}`;
+    const response = await fetch(url, {
       headers: listHeaders(),
     });
     if (!response.ok) {
@@ -3799,12 +4665,81 @@ $("verdict-filter").addEventListener("change", (event) => {
 $("search").addEventListener("input", (event) => {
   state.query = event.target.value;
   state.offset = 0;
-  if (state.job) renderResults(state.job);
+  syncFiltersToUrl(state, false);
+  if (state.allSummaries !== null && state.job) {
+    renderResults(state.job);
+    return;
+  }
+  if (state.searchTimer) clearTimeout(state.searchTimer);
+  state.searchTimer = setTimeout(() => {
+    if (state.jobId) fetchResultsPage();
+  }, 250);
 });
 $("sort").addEventListener("change", (event) => {
   state.sort = event.target.value;
   state.offset = 0;
   if (state.job) renderResults(state.job);
+});
+
+function triggerJobFilterRefresh() {
+  state.offset = 0;
+  syncFiltersToUrl(state, false);
+  if (state.allSummaries !== null && state.job) renderResults(state.job);
+  else fetchResultsPage();
+}
+
+$("region-filter").addEventListener("change", (event) => {
+  state.region = event.target.value;
+  // Reset city when switching region so incompatible city selections never hide everything.
+  state.city = "";
+  triggerJobFilterRefresh();
+});
+$("city-filter").addEventListener("change", (event) => {
+  state.city = event.target.value;
+  triggerJobFilterRefresh();
+});
+$("score-metric").addEventListener("change", (event) => {
+  const next = event.target.value;
+  const prevIsNeed = state.scoreMetric === "need";
+  const nextIsNeed = next === "need";
+  state.scoreMetric = next;
+  if (prevIsNeed !== nextIsNeed) {
+    state.scorePreset = "";
+    state.minScore = null;
+    state.maxScore = null;
+    state.maxOp = "lte";
+  }
+  triggerJobFilterRefresh();
+});
+$("score-preset").addEventListener("change", (event) => {
+  const val = event.target.value;
+  state.scorePreset = val;
+  if (val === "custom") {
+    $("job-score-range").hidden = false;
+    $("score-min").focus();
+    return;
+  }
+  const parsed = parsePresetValue(val);
+  state.minScore = parsed.minScore;
+  state.maxScore = parsed.maxScore;
+  state.maxOp = parsed.maxOp;
+  triggerJobFilterRefresh();
+});
+for (const [elId, fieldName] of [["score-min", "minScore"], ["score-max", "maxScore"]]) {
+  $(elId).addEventListener("input", (event) => {
+    const raw = event.target.value.trim();
+    const parsed = raw === "" ? null : Number(raw);
+    state[fieldName] = parsed !== null && Number.isFinite(parsed) ? parsed : null;
+    state.maxOp = "lte";
+    if (state.searchTimer) clearTimeout(state.searchTimer);
+    state.searchTimer = setTimeout(triggerJobFilterRefresh, 200);
+  });
+}
+$("job-clear-filters").addEventListener("click", resetJobFilters);
+$("job-filters-toggle").addEventListener("click", () => {
+  state.mobileFiltersOpen = !state.mobileFiltersOpen;
+  $("job-facets-row").classList.toggle("is-open", state.mobileFiltersOpen);
+  $("job-filters-toggle").setAttribute("aria-expanded", state.mobileFiltersOpen ? "true" : "false");
 });
 
 document.querySelectorAll("[data-home]").forEach((link) => {
@@ -3889,19 +4824,81 @@ $("modal").addEventListener("click", (event) => {
 $("list-search").addEventListener("input", (event) => {
   listState.query = event.target.value;
   renderListSites();
+  syncFiltersToUrl(listState, true);
 });
 $("list-verdict").addEventListener("change", (event) => {
   listState.verdict = event.target.value;
   renderListTotals();
   renderListSites();
+  syncFiltersToUrl(listState, true);
 });
 $("list-status").addEventListener("change", (event) => {
   listState.status = event.target.value;
   renderListSites();
+  syncFiltersToUrl(listState, true);
 });
 $("list-sort").addEventListener("change", (event) => {
   listState.sort = event.target.value;
   renderListSites();
+});
+$("list-region").addEventListener("change", (event) => {
+  listState.region = event.target.value;
+  listState.city = "";
+  renderListSites();
+  syncFiltersToUrl(listState, true);
+});
+$("list-city").addEventListener("change", (event) => {
+  listState.city = event.target.value;
+  renderListSites();
+  syncFiltersToUrl(listState, true);
+});
+$("list-score-metric").addEventListener("change", (event) => {
+  const next = event.target.value;
+  const prevIsNeed = listState.scoreMetric === "need";
+  const nextIsNeed = next === "need";
+  listState.scoreMetric = next;
+  if (prevIsNeed !== nextIsNeed) {
+    listState.scorePreset = "";
+    listState.minScore = null;
+    listState.maxScore = null;
+    listState.maxOp = "lte";
+  }
+  renderListSites();
+  syncFiltersToUrl(listState, true);
+});
+$("list-score-preset").addEventListener("change", (event) => {
+  const val = event.target.value;
+  listState.scorePreset = val;
+  if (val === "custom") {
+    $("list-score-range").hidden = false;
+    $("list-score-min").focus();
+    return;
+  }
+  const parsed = parsePresetValue(val);
+  listState.minScore = parsed.minScore;
+  listState.maxScore = parsed.maxScore;
+  listState.maxOp = parsed.maxOp;
+  renderListSites();
+  syncFiltersToUrl(listState, true);
+});
+for (const [elId, fieldName] of [["list-score-min", "minScore"], ["list-score-max", "maxScore"]]) {
+  $(elId).addEventListener("input", (event) => {
+    const raw = event.target.value.trim();
+    const parsed = raw === "" ? null : Number(raw);
+    listState[fieldName] = parsed !== null && Number.isFinite(parsed) ? parsed : null;
+    listState.maxOp = "lte";
+    renderListSites();
+    syncFiltersToUrl(listState, true);
+  });
+}
+$("list-clear-filters").addEventListener("click", resetListFilters);
+$("list-filters-toggle").addEventListener("click", () => {
+  listState.mobileFiltersOpen = !listState.mobileFiltersOpen;
+  $("list-facets-row").classList.toggle("is-open", listState.mobileFiltersOpen);
+  $("list-filters-toggle").setAttribute(
+    "aria-expanded",
+    listState.mobileFiltersOpen ? "true" : "false",
+  );
 });
 
 $("list-select").addEventListener("click", () => {
@@ -3914,6 +4911,7 @@ $("bulk-all").addEventListener("click", () => {
   renderListSites();
 });
 $("bulk-apply").addEventListener("click", bulkStatus);
+$("bulk-location").addEventListener("click", bulkLocation);
 $("bulk-remove").addEventListener("click", bulkRemove);
 $("bulk-cancel").addEventListener("click", () => {
   listState.selecting = false;
@@ -3924,7 +4922,7 @@ $("bulk-cancel").addEventListener("click", () => {
 window.addEventListener("popstate", () => {
   const listMatch = /^\/l\/([A-Za-z0-9_-]{20,32})\/?$/.exec(location.pathname);
   if (listMatch) {
-    openList(listMatch[1]);
+    openList(listMatch[1], { hydrateQuery: true });
     return;
   }
   if (/^\/lists\/?$/.test(location.pathname)) {
@@ -3933,7 +4931,7 @@ window.addEventListener("popstate", () => {
   }
   const match = /^\/j\/([A-Za-z0-9_-]{20,32})\/?$/.exec(location.pathname);
   if (match) {
-    openJob(match[1]);
+    openJob(match[1], { hydrateQuery: true });
     return;
   }
   stopPolling();
@@ -4028,7 +5026,7 @@ refreshRecentJobs();
 
 const listDeepLink = /^\/l\/([A-Za-z0-9_-]{20,32})\/?$/.exec(location.pathname);
 const deepLink = /^\/j\/([A-Za-z0-9_-]{20,32})\/?$/.exec(location.pathname);
-if (listDeepLink) openList(listDeepLink[1]);
+if (listDeepLink) openList(listDeepLink[1], { hydrateQuery: true });
 else if (/^\/lists\/?$/.test(location.pathname)) openLists();
-else if (deepLink) openJob(deepLink[1]);
+else if (deepLink) openJob(deepLink[1], { hydrateQuery: true });
 else setView("home");

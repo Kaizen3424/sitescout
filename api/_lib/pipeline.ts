@@ -11,10 +11,11 @@ import { captureSite } from "./firecrawl.js";
 import { analyzeHtml, guessBusinessName } from "./htmlchecks.js";
 import { describeImage } from "./imagesize.js";
 import type { KeyPool } from "./keys.js";
+import { hasLocation, inferLocationFromMetadata, mergeLocation } from "./location.js";
 import type { QuotaGuard } from "./quota.js";
 import { baseReport } from "./report.js";
 import { evaluate, outreachOpening } from "./scoring.js";
-import type { Capture, Report } from "./types.js";
+import type { Capture, LocationHint, Report } from "./types.js";
 import { normalizeUrl } from "./urls.js";
 
 export interface AnalyzeOptions {
@@ -23,6 +24,7 @@ export interface AnalyzeOptions {
   /** Absolute Date.now() timestamp for the whole HTTP request. */
   deadline: number;
   whenExhausted?: "wait" | "fail";
+  locationHint?: LocationHint | null;
 }
 
 export interface AnalyzeDeps {
@@ -66,16 +68,22 @@ export async function analyzeUrl(
       report.reasons.push(`Capture failed: ${err.message}`);
     }
     report.capture_error = { kind: err.kind, message: err.message };
+    const fallbackLoc = mergeLocation(inferLocationFromMetadata({ inputUrl: url }), opts.locationHint);
+    if (hasLocation(fallbackLoc)) report.location = fallbackLoc;
     return report;
   }
 
   report.final_url = capture.finalUrl;
   report.from_cache = false;
-  report.business = { name: guessBusinessName(capture), title: capture.title };
+  const businessName = guessBusinessName(capture);
+  report.business = { name: businessName, title: capture.title };
 
   const signals = analyzeHtml(capture);
+  const resolvedLocation = mergeLocation(signals.location, opts.locationHint);
+  signals.location = resolvedLocation;
   report.signals = signals;
   report.contact = signals.contact;
+  report.location = resolvedLocation;
 
   // The report describes the first frame only, as before; the other frames are
   // still sent to the design call, they just aren't saved anywhere.
@@ -127,8 +135,10 @@ export async function analyzeUrl(
 }
 
 /** Turns any per-URL failure into a report instead of failing the batch. */
-export function failedReport(url: string, err: unknown): Report {
+export function failedReport(url: string, err: unknown, locationHint?: LocationHint | null): Report {
   const report = baseReport(url);
+  const fallbackLoc = mergeLocation(inferLocationFromMetadata({ inputUrl: url }), locationHint);
+  if (hasLocation(fallbackLoc)) report.location = fallbackLoc;
   if (err instanceof InvalidUrlError) {
     report.reasons.push(err.message);
     report.input_error = true;

@@ -22,9 +22,17 @@ import { createHash, randomBytes } from "node:crypto";
 import { createGzip } from "node:zlib";
 import { Client, Receiver } from "@upstash/qstash";
 import { ConfigError } from "./errors.js";
+import {
+  buildLocationFacets,
+  hasActiveFilters,
+  matchesFilters,
+  type FilterParams,
+  type LocationFacets,
+} from "./filters.js";
+import { inferLocationFromMetadata, normalizeLocationHint } from "./location.js";
 import { getRedis, redisCredentials, toRecord } from "./redis.js";
 import { VERDICT_ORDER } from "./report.js";
-import type { Report, Verdict } from "./types.js";
+import type { LocationHint, LocationSource, Report, Verdict } from "./types.js";
 
 export type JobEngine = "legacy" | "queue";
 
@@ -84,6 +92,7 @@ export interface JobMeta {
   resumeAt: string | null;
   waitReason: WaitReason | null;
   error: string | null;
+  hasHints?: boolean;
 }
 
 export interface JobCounters {
@@ -111,6 +120,11 @@ export interface JobSummary {
   contactable: boolean;
   analyzed_at: string;
   elapsed_s: number | null;
+  city?: string | null;
+  region?: string | null;
+  postal_code?: string | null;
+  country?: string | null;
+  location_source?: LocationSource;
 }
 
 export interface JobView extends JobMeta {
@@ -144,6 +158,7 @@ export interface JobResultsPage {
   limit: number;
   next_offset: number | null;
   results: JobSummary[];
+  facets?: LocationFacets;
 }
 
 const MAX_DISPATCHES = 5;
@@ -274,6 +289,7 @@ export const summariesKey = (id: string): string => `ss:job:${id}:s`;
 export const countersKey = (id: string): string => `ss:job:${id}:c`;
 export const attemptsKey = (id: string): string => `ss:job:${id}:a`;
 export const logKey = (id: string): string => `ss:job:${id}:log`;
+export const hintsKey = (id: string): string => `ss:job:${id}:m`;
 export const kickLockKey = (id: string): string => `ss:job:${id}:kick`;
 export const deletedKey = (id: string): string => `ss:job:${id}:deleted`;
 export const activeJobsKey = (): string => "ss:jobs:active";
@@ -337,23 +353,46 @@ export function summarizeReport(index: number, report: Report): JobSummary {
   const reasons = Array.isArray(rec["reasons"]) ? rec["reasons"] : [];
   const firstReason = reasons.find((r): r is string => typeof r === "string" && r.trim() !== "");
 
+  const inputUrl = typeof report.input_url === "string" ? report.input_url : "";
+  const finalUrl =
+    typeof rec["final_url"] === "string" && rec["final_url"]
+      ? rec["final_url"]
+      : inputUrl;
+  const businessName = typeof business?.["name"] === "string" ? business["name"].slice(0, 100) : "";
+  const businessTitle = typeof business?.["title"] === "string" ? business["title"].slice(0, 120) : "";
+
+  const rawLoc = asRecord(rec["location"]) ?? asRecord(signals?.["location"]);
+  const rawLocSource = typeof rawLoc?.["source"] === "string" ? (rawLoc["source"] as LocationSource) : null;
+  const phoneStrings = phones.filter((p): p is string => typeof p === "string");
+  const resolvedLoc =
+    rawLoc && (rawLoc["city"] || rawLoc["region"] || rawLoc["postal_code"] || rawLocSource === "manual" || rawLocSource === "csv")
+      ? {
+          city: typeof rawLoc["city"] === "string" ? rawLoc["city"] : null,
+          region: typeof rawLoc["region"] === "string" ? rawLoc["region"] : null,
+          postal_code: typeof rawLoc["postal_code"] === "string" ? rawLoc["postal_code"] : null,
+          country: typeof rawLoc["country"] === "string" ? rawLoc["country"] : null,
+          source: rawLocSource,
+        }
+      : inferLocationFromMetadata({
+          inputUrl,
+          finalUrl,
+          businessName,
+          businessTitle,
+          phones: phoneStrings,
+        });
+
   return {
     index,
-    input_url: typeof report.input_url === "string" ? report.input_url : "",
-    final_url:
-      typeof rec["final_url"] === "string" && rec["final_url"]
-        ? rec["final_url"]
-        : typeof report.input_url === "string"
-          ? report.input_url
-          : "",
+    input_url: inputUrl,
+    final_url: finalUrl,
     verdict: VALID_VERDICTS.has(String(report.verdict)) ? report.verdict : "UNSCORED",
     need_score: asNum(rec["need_score"]),
     design_quality: asNum(rec["design_quality"]),
     visual: gradeValue(rec, "visual"),
     navigation: gradeValue(rec, "navigation"),
     credibility: gradeValue(rec, "credibility"),
-    business_name: typeof business?.["name"] === "string" ? business["name"].slice(0, 100) : "",
-    business_title: typeof business?.["title"] === "string" ? business["title"].slice(0, 120) : "",
+    business_name: businessName,
+    business_title: businessTitle,
     category: typeof category?.["name"] === "string" ? category["name"] : null,
     design_era: typeof era?.["name"] === "string" ? era["name"] : null,
     platform: typeof signals?.["platform"] === "string" ? signals["platform"] : null,
@@ -361,6 +400,11 @@ export function summarizeReport(index: number, report: Report): JobSummary {
     contactable,
     analyzed_at: typeof report.analyzed_at === "string" ? report.analyzed_at : "",
     elapsed_s: asNum(rec["elapsed_s"]),
+    ...(resolvedLoc.city ? { city: resolvedLoc.city } : {}),
+    ...(resolvedLoc.region ? { region: resolvedLoc.region } : {}),
+    ...(resolvedLoc.postal_code ? { postal_code: resolvedLoc.postal_code } : {}),
+    ...(resolvedLoc.country ? { country: resolvedLoc.country } : {}),
+    location_source: resolvedLoc.source,
   };
 }
 
@@ -426,6 +470,7 @@ function asMeta(id: string, raw: Record<string, string>): JobMeta {
     resumeAt: nonEmpty(raw.resumeAt),
     waitReason,
     error: nonEmpty(raw.error),
+    hasHints: raw.hasHints === "1",
   };
 }
 
@@ -568,6 +613,7 @@ export async function purgeJob(id: string): Promise<void> {
     countersKey(id),
     attemptsKey(id),
     logKey(id),
+    hintsKey(id),
     kickLockKey(id),
   );
   p.zrem(activeJobsKey(), id);
@@ -1017,17 +1063,87 @@ export async function buildGzippedReportJson(
   return done;
 }
 
+export async function saveJobLocationHints(
+  id: string,
+  hintsByIndex: Record<string, LocationHint>,
+  ttlSeconds: number,
+): Promise<void> {
+  const entries = Object.entries(hintsByIndex);
+  if (entries.length === 0) return;
+  const redis = getRedis();
+  const fields: Record<string, string> = {};
+  for (const [idx, hint] of entries) {
+    const clean = normalizeLocationHint(hint);
+    if (clean) fields[idx] = JSON.stringify(clean);
+  }
+  if (Object.keys(fields).length === 0) return;
+  const p = redis.pipeline();
+  p.hset(hintsKey(id), fields);
+  p.hset(metaKey(id), { hasHints: "1" });
+  p.expire(hintsKey(id), ttlSeconds);
+  p.expire(metaKey(id), ttlSeconds);
+  await p.exec();
+}
+
+export async function readJobLocationHint(
+  id: string,
+  index: number,
+): Promise<LocationHint | null> {
+  const raw = await getRedis().hget(hintsKey(id), String(index));
+  if (typeof raw !== "string" || !raw) return null;
+  try {
+    return normalizeLocationHint(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Paginated compact summaries (`GET /v1/jobs/:id/results?offset&limit&verdict`).
+ * Enriches a legacy JobSummary (created before location fields existed) in
+ * memory using URL, business name, and title. Zero Redis writes.
+ */
+function enrichSummaryLocation(item: JobSummary): JobSummary {
+  if (item.location_source !== undefined) return item;
+  const inferred = inferLocationFromMetadata({
+    inputUrl: item.input_url,
+    finalUrl: item.final_url,
+    businessName: item.business_name,
+    businessTitle: item.business_title,
+  });
+  return {
+    ...item,
+    city: inferred.city,
+    region: inferred.region,
+    postal_code: inferred.postal_code,
+    country: inferred.country,
+    location_source: inferred.source,
+  };
+}
+
+/**
+ * Paginated compact summaries (`GET /v1/jobs/:id/results?offset&limit&verdict&region&city&scoreMetric&minScore&maxScore&scoreMaxOp&q&facets`).
  */
 export async function readJobResultsPage(
   id: string,
-  opts: { offset?: number; limit?: number; verdict?: string | null } = {},
+  opts: {
+    offset?: number;
+    limit?: number;
+    verdict?: string | null;
+    filters?: FilterParams | null;
+    includeFacets?: boolean;
+  } = {},
 ): Promise<JobResultsPage> {
   const redis = getRedis();
   const offset = Math.max(0, Math.trunc(opts.offset ?? 0));
   const limit = clamp(Math.trunc(opts.limit ?? 50), 1, 100);
-  const verdict = opts.verdict && VALID_VERDICTS.has(opts.verdict) ? (opts.verdict as Verdict) : null;
+  const effectiveFilters: FilterParams = {
+    ...(opts.filters ?? {}),
+    ...(opts.verdict && VALID_VERDICTS.has(opts.verdict)
+      ? { verdict: opts.verdict as Verdict }
+      : {}),
+  };
+  const filtering = hasActiveFilters(effectiveFilters);
+  const wantFacets = opts.includeFacets === true;
 
   const keys = (await redis.hkeys(summariesKey(id)))
     .map((k) => Number(k))
@@ -1035,10 +1151,17 @@ export async function readJobResultsPage(
     .sort((a, b) => a - b);
 
   if (keys.length === 0) {
-    return { total: 0, offset, limit, next_offset: null, results: [] };
+    return {
+      total: 0,
+      offset,
+      limit,
+      next_offset: null,
+      results: [],
+      ...(wantFacets ? { facets: buildLocationFacets([]) } : {}),
+    };
   }
 
-  if (!verdict) {
+  if (!filtering && !wantFacets) {
     const slice = keys.slice(offset, offset + limit);
     if (slice.length === 0) {
       return { total: keys.length, offset, limit, next_offset: null, results: [] };
@@ -1050,7 +1173,7 @@ export async function readJobResultsPage(
     for (const raw of raws) {
       if (!raw) continue;
       try {
-        results.push(JSON.parse(raw) as JobSummary);
+        results.push(enrichSummaryLocation(JSON.parse(raw) as JobSummary));
       } catch {
         // Ignore corrupt summary.
       }
@@ -1059,8 +1182,8 @@ export async function readJobResultsPage(
     return { total: keys.length, offset, limit, next_offset, results };
   }
 
-  // Server-side verdict filter across compact summaries (read in 200-item batches).
-  const matched: JobSummary[] = [];
+  // Server-side filter and/or batch-wide facet scan across compact summaries (200-item HMGET batches).
+  const allItems: JobSummary[] = [];
   for (let pos = 0; pos < keys.length; pos += DOWNLOAD_BATCH) {
     const slice = keys.slice(pos, pos + DOWNLOAD_BATCH);
     const raws = asStringArray(
@@ -1069,16 +1192,26 @@ export async function readJobResultsPage(
     for (const raw of raws) {
       if (!raw) continue;
       try {
-        const item = JSON.parse(raw) as JobSummary;
-        if (item.verdict === verdict) matched.push(item);
+        allItems.push(enrichSummaryLocation(JSON.parse(raw) as JobSummary));
       } catch {
         // Ignore corrupt summary.
       }
     }
   }
+  const facets = wantFacets ? buildLocationFacets(allItems) : undefined;
+  const matched = filtering
+    ? allItems.filter((item) => matchesFilters(item, effectiveFilters))
+    : allItems;
   const page = matched.slice(offset, offset + limit);
   const next_offset = offset + page.length < matched.length ? offset + page.length : null;
-  return { total: matched.length, offset, limit, next_offset, results: page };
+  return {
+    total: matched.length,
+    offset,
+    limit,
+    next_offset,
+    results: page,
+    ...(facets ? { facets } : {}),
+  };
 }
 
 /** Reads a single full report (`GET /v1/jobs/:id/results/:index`). */

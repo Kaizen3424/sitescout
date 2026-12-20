@@ -2,6 +2,7 @@
  * Rule-based HTML signals (no AI): HTTPS, viewport, stale copyright, legacy
  * tech, platform guess and contact discovery. Port of the Python `htmlchecks.py`.
  */
+import { emptyLocation, extractLocationFromHtml } from "./location.js";
 import type { Capture, ContactInfo, HtmlFlag, HtmlSignals } from "./types.js";
 
 const ATTR_RE = /([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g;
@@ -121,9 +122,17 @@ export function analyzeHtml(cap: Capture): HtmlSignals {
     generator: null,
     copyright_year: null,
     contact,
+    location: emptyLocation(),
   };
 
   if (!result.available) {
+    result.location = extractLocationFromHtml(html, {
+      inputUrl: cap.url,
+      finalUrl: cap.finalUrl,
+      title: cap.title,
+      siteName: cap.siteName,
+      phones: [],
+    });
     result.note = "HTML too short to analyse (JS-only page or blocked?)";
     return result;
   }
@@ -300,6 +309,14 @@ export function analyzeHtml(cap: Capture): HtmlSignals {
     const firstSocial = Object.entries(contact.social)[0];
     contact.best = firstSocial ? `${firstSocial[0]} ${firstSocial[1]}` : null;
   }
+
+  result.location = extractLocationFromHtml(html, {
+    inputUrl: cap.url,
+    finalUrl: cap.finalUrl,
+    title: cap.title,
+    siteName: cap.siteName,
+    phones: contact.phones,
+  });
 
   return result;
 }

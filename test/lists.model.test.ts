@@ -292,4 +292,39 @@ test("csv: BOM, CRLF and escaped fields", () => {
   assert.ok(csv.includes('"Said ""maybe"", then nothing"'));
   assert.ok(csv.includes('"bakery; ams"'));
   assert.ok(csv.includes('"example-bakery.nl"'));
+  assert.ok(csv.includes('"design_score_10"'));
+  assert.ok(csv.includes('"region"'));
+  assert.ok(csv.includes('"city"'));
+});
+
+test("merge: manual location survives re-imports and publicSummary hides postalCode", () => {
+  const first = mergeReport(empty(), report(), ctx("batch-one:0"));
+  assert.ok(first?.summary);
+  const manual: SiteSummary = {
+    ...first.summary,
+    city: "Zwolle",
+    region: "Overijssel",
+    postalCode: "8011 AW",
+    country: "NL",
+    locationSource: "manual",
+  };
+  const incoming = report({ analyzed_at: "2026-12-01T10:00:00Z", need_score: 0.9 }) as unknown as Report & {
+    location: Record<string, unknown>;
+  };
+  incoming.location = {
+    city: "Amsterdam",
+    region: "Noord-Holland",
+    postal_code: "1012 AB",
+    country: "NL",
+    source: "jsonld",
+  };
+  const next = mergeReport({ summary: manual, history: first.history }, incoming, ctx("batch-two:0", { batch: "batch-two" }));
+  assert.equal(next?.summary.city, "Zwolle");
+  assert.equal(next?.summary.region, "Overijssel");
+  assert.equal(next?.summary.locationSource, "manual");
+
+  const pub = publicSummary(manual);
+  assert.equal(pub["city"], "Zwolle");
+  assert.equal(pub["region"], "Overijssel");
+  assert.equal(pub["postalCode"], undefined);
 });

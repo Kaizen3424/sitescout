@@ -25,8 +25,11 @@ import { createHash, randomBytes } from "node:crypto";
 import type { Redis } from "@upstash/redis";
 
 import { ListError } from "./errors.js";
+import { designScore10Of, hasActiveFilters, matchesFilters, type FilterParams } from "./filters.js";
+import { inferLocationFromMetadata, locationRank } from "./location.js";
+import { lookupNlCity, normalizeNlPostcode, normalizeNlProvince } from "./nl-geo.js";
 import { getRedis, toRecord } from "./redis.js";
-import type { Report, Verdict } from "./types.js";
+import type { LocationSource, Report, Verdict } from "./types.js";
 
 /* ------------------------------------------------------------------ types */
 
@@ -125,6 +128,11 @@ export interface SiteSummary {
   tags: string[];
   attention: boolean;
   batches: string[];
+  city?: string | null;
+  region?: string | null;
+  postalCode?: string | null;
+  country?: string | null;
+  locationSource?: LocationSource;
 }
 
 export interface RunRecord {
@@ -330,6 +338,153 @@ interface Profile {
   phone: string | null;
 }
 
+interface LocationFields {
+  city: string | null;
+  region: string | null;
+  postalCode: string | null;
+  country: string | null;
+  locationSource: LocationSource;
+}
+
+const VALID_LOCATION_SOURCES = new Set<string>([
+  "manual",
+  "csv",
+  "jsonld",
+  "microdata",
+  "postcode",
+  "text",
+  "url",
+  "phone",
+]);
+
+function locationFromReport(report: Report): LocationFields {
+  const record = report as unknown as Record<string, unknown>;
+  const signals = asRecord(record["signals"]);
+  const loc = asRecord(record["location"]) ?? asRecord(signals?.["location"]);
+  const srcRaw = asString(loc?.["source"]);
+  const source: LocationSource =
+    srcRaw && VALID_LOCATION_SOURCES.has(srcRaw) ? (srcRaw as LocationSource) : null;
+  const city = asString(loc?.["city"]);
+  const region = asString(loc?.["region"]);
+  const postalCode = asString(loc?.["postal_code"] ?? loc?.["postalCode"]);
+  const country = asString(loc?.["country"]);
+
+  if (city || region || postalCode || source === "manual" || source === "csv") {
+    return { city, region, postalCode, country, locationSource: source };
+  }
+
+  const contact = asRecord(record["contact"]) ?? asRecord(signals?.["contact"]);
+  const phones = asArray(contact?.["phones"])
+    .filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "");
+  const business = asRecord(record["business"]);
+  const inferred = inferLocationFromMetadata({
+    inputUrl: asString(record["input_url"]),
+    finalUrl: asString(record["final_url"]),
+    businessName: asString(business?.["name"]),
+    businessTitle: asString(business?.["title"]),
+    phones,
+  });
+  return {
+    city: inferred.city,
+    region: inferred.region,
+    postalCode: inferred.postal_code,
+    country: inferred.country,
+    locationSource: inferred.source,
+  };
+}
+
+/**
+ * Resolves the effective location for a summary, inferring from metadata + phone
+ * for legacy pre-update records (where `locationSource === undefined`).
+ */
+export function enrichSummaryLocation(summary: SiteSummary): SiteSummary {
+  if (summary.locationSource !== undefined) return summary;
+  const inferred = inferLocationFromMetadata({
+    inputUrl: summary.inputUrl,
+    finalUrl: summary.url,
+    businessName: summary.name,
+    businessTitle: summary.title,
+    tags: summary.tags,
+    phones: summary.phone ? [summary.phone] : [],
+  });
+  return {
+    ...summary,
+    city: inferred.city,
+    region: inferred.region,
+    postalCode: inferred.postal_code,
+    country: inferred.country,
+    locationSource: inferred.source,
+  };
+}
+
+function mergeLocationFields(
+  previous: SiteSummary | null,
+  incoming: LocationFields,
+): { fields: LocationFields; changed: boolean } {
+  if (previous?.locationSource === "manual") {
+    return {
+      fields: {
+        city: previous.city ?? null,
+        region: previous.region ?? null,
+        postalCode: previous.postalCode ?? null,
+        country: previous.country ?? null,
+        locationSource: "manual",
+      },
+      changed: false,
+    };
+  }
+
+  const prevLoc: LocationFields = {
+    city: previous?.city ?? null,
+    region: previous?.region ?? null,
+    postalCode: previous?.postalCode ?? null,
+    country: previous?.country ?? null,
+    locationSource: previous?.locationSource ?? null,
+  };
+
+  const incomingHas = Boolean(incoming.city || incoming.region || incoming.postalCode);
+  const prevHas = Boolean(prevLoc.city || prevLoc.region || prevLoc.postalCode);
+
+  if (!incomingHas) {
+    return { fields: prevLoc, changed: false };
+  }
+
+  let next: LocationFields;
+  if (!prevHas) {
+    next = incoming;
+  } else if (locationRank(incoming.locationSource) >= locationRank(prevLoc.locationSource)) {
+    next = {
+      city: incoming.city ?? prevLoc.city,
+      region: incoming.region ?? prevLoc.region,
+      postalCode: incoming.postalCode ?? prevLoc.postalCode,
+      country: incoming.country ?? prevLoc.country,
+      locationSource: incoming.locationSource,
+    };
+  } else {
+    // Lower-rank incoming can still fill missing fields without overriding higher-rank ones.
+    const filledCity = prevLoc.city ?? incoming.city;
+    const filledRegion = prevLoc.region ?? incoming.region;
+    const filledPostal = prevLoc.postalCode ?? incoming.postalCode;
+    const filledCountry = prevLoc.country ?? incoming.country;
+    next = {
+      city: filledCity,
+      region: filledRegion,
+      postalCode: filledPostal,
+      country: filledCountry,
+      locationSource: prevLoc.locationSource,
+    };
+  }
+
+  const changed =
+    next.city !== prevLoc.city ||
+    next.region !== prevLoc.region ||
+    next.postalCode !== prevLoc.postalCode ||
+    next.country !== prevLoc.country ||
+    next.locationSource !== prevLoc.locationSource;
+
+  return { fields: next, changed };
+}
+
 function profileFromReport(report: Report): Profile {
   const record = report as unknown as Record<string, unknown>;
   const contact =
@@ -508,7 +663,9 @@ export function mergeReport(
         : null;
   }
 
-  const changed = added || !duplicate || profileUpdated;
+  const incomingLocation = locationFromReport(report);
+  const mergedLocation = mergeLocationFields(previous, incomingLocation);
+  const changed = added || !duplicate || profileUpdated || mergedLocation.changed;
   const latestIsThisRun = latest.runId === ctx.runId;
   const summary: SiteSummary = {
     v: 1,
@@ -521,6 +678,7 @@ export function mergeReport(
     verdict: display,
     profileVerdict,
     ...values,
+    ...mergedLocation.fields,
     profileAt,
     lastAttemptAt: latest.at,
     lastAttemptVerdict: latest.verdict,
@@ -613,6 +771,62 @@ export function validateTags(value: unknown): string[] {
   return tags;
 }
 
+export function validateLocationField(value: unknown, maxLen: number, label: string): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw new ListError(`${label} must be text.`, 400);
+  const trimmed = value.replace(/\s+/g, " ").trim();
+  if (!trimmed) return null;
+  if (trimmed.length > maxLen) throw new ListError(`${label} is at most ${maxLen} characters.`, 400);
+  return trimmed;
+}
+
+function applyManualLocationPatch(
+  summary: SiteSummary,
+  patch: { city?: unknown; region?: unknown; postalCode?: unknown; country?: unknown },
+): LocationFields {
+  let city =
+    patch.city !== undefined
+      ? validateLocationField(patch.city, 80, "City")
+      : (summary.city ?? null);
+  let region =
+    patch.region !== undefined
+      ? validateLocationField(patch.region, 80, "Region")
+      : (summary.region ?? null);
+  let postalCode =
+    patch.postalCode !== undefined
+      ? validateLocationField(patch.postalCode, 20, "Postal code")
+      : (summary.postalCode ?? null);
+  let country =
+    patch.country !== undefined
+      ? validateLocationField(patch.country, 40, "Country")
+      : (summary.country ?? null);
+
+  if (city) {
+    const nlCity = lookupNlCity(city);
+    if (nlCity && (!country || country.toUpperCase() === "NL")) {
+      city = nlCity.name;
+      if (patch.region === undefined && !region) region = nlCity.province;
+      country ??= "NL";
+    }
+  }
+  if (region) {
+    const nlProv = normalizeNlProvince(region);
+    if (nlProv && (!country || country.toUpperCase() === "NL")) {
+      region = nlProv;
+      country ??= "NL";
+    }
+  }
+  if (postalCode && (!country || country.toUpperCase() === "NL")) {
+    const nlPc = normalizeNlPostcode(postalCode);
+    if (nlPc) {
+      postalCode = nlPc;
+      country ??= "NL";
+    }
+  }
+
+  return { city, region, postalCode, country, locationSource: "manual" };
+}
+
 export function validateKeyList(value: unknown, max: number): string[] {
   if (!Array.isArray(value) || value.length === 0) {
     throw new ListError("Send a non-empty list of sites.", 400);
@@ -660,6 +874,7 @@ export function publicSummary(summary: SiteSummary): Record<string, unknown> {
     "tags",
     "email",
     "phone",
+    "postalCode",
     "firstBatch",
     "lastBatch",
     "profileBatch",
@@ -720,6 +935,11 @@ const CSV_FIELDS = [
   "last_checked",
   "first_batch",
   "last_batch",
+  "design_score_10",
+  "region",
+  "city",
+  "postal_code",
+  "country",
 ] as const;
 
 function csvCell(value: unknown): string {
@@ -755,6 +975,11 @@ export function summariesToCsv(summaries: SiteSummary[]): string {
       last_checked: summary.profileAt ?? summary.lastAttemptAt ?? "",
       first_batch: summary.firstBatch ?? "",
       last_batch: summary.lastBatch ?? "",
+      design_score_10: designScore10Of(summary.design) ?? "",
+      region: summary.region ?? "",
+      city: summary.city ?? "",
+      postal_code: summary.postalCode ?? "",
+      country: summary.country ?? "",
     };
     return CSV_FIELDS.map((field) => csvCell(values[field])).join(",");
   });
@@ -981,15 +1206,38 @@ export class ListStore {
   async updateSite(
     listId: string,
     siteKey: string,
-    patch: { status?: unknown; notes?: unknown; tags?: unknown },
+    patch: {
+      status?: unknown;
+      notes?: unknown;
+      tags?: unknown;
+      city?: unknown;
+      region?: unknown;
+      postalCode?: unknown;
+      country?: unknown;
+    },
   ): Promise<SiteSummary> {
     const raw = await this.redis.hget(this.summariesKey(listId), siteKey);
     const summary = parseJson<SiteSummary>(raw);
     if (!summary) throw new ListError("That site is not in this list.", 404);
     const now = new Date().toISOString();
     const status = patch.status === undefined ? summary.status : validateStatus(patch.status);
+    const touchesLocation =
+      patch.city !== undefined ||
+      patch.region !== undefined ||
+      patch.postalCode !== undefined ||
+      patch.country !== undefined;
+    const base = touchesLocation ? enrichSummaryLocation(summary) : summary;
+    const locPatch = touchesLocation
+      ? applyManualLocationPatch(base, {
+          city: patch.city,
+          region: patch.region,
+          postalCode: patch.postalCode,
+          country: patch.country,
+        })
+      : null;
     const next: SiteSummary = {
-      ...summary,
+      ...base,
+      ...(locPatch ?? {}),
       status,
       statusAt: status !== summary.status ? now : summary.statusAt,
       notes: patch.notes === undefined ? summary.notes : validateNotes(patch.notes),
@@ -1030,6 +1278,32 @@ export class ListStore {
         ...summary,
         status,
         statusAt: status !== summary.status ? now : summary.statusAt,
+        updatedAt: now,
+      });
+    });
+    if (Object.keys(fields).length > 0) {
+      await this.redis.hset(this.summariesKey(listId), fields);
+    }
+    return Object.keys(fields).length;
+  }
+
+  async setLocationMany(
+    listId: string,
+    keys: string[],
+    patch: { city?: unknown; region?: unknown; postalCode?: unknown; country?: unknown },
+  ): Promise<number> {
+    if (keys.length === 0) return 0;
+    const raw = toStringArray(await this.redis.hmget(this.summariesKey(listId), ...keys));
+    const now = new Date().toISOString();
+    const fields: Record<string, string> = {};
+    keys.forEach((key, index) => {
+      const summary = parseJson<SiteSummary>(raw[index] ?? null);
+      if (!summary) return;
+      const base = enrichSummaryLocation(summary);
+      const locPatch = applyManualLocationPatch(base, patch);
+      fields[key] = JSON.stringify({
+        ...base,
+        ...locPatch,
         updatedAt: now,
       });
     });
@@ -1420,8 +1694,12 @@ export class ListStore {
 
   /* -------------------------------------------------------------- csv */
 
-  async csv(listId: string): Promise<string> {
-    return summariesToCsv(await this.readSummaries(listId));
+  async csv(listId: string, filters?: FilterParams | null): Promise<string> {
+    const summaries = (await this.readSummaries(listId)).map(enrichSummaryLocation);
+    const filtered = hasActiveFilters(filters)
+      ? summaries.filter((item) => matchesFilters(item, filters!))
+      : summaries;
+    return summariesToCsv(filtered);
   }
 
   /* ------------------------------------------------------------ limits */

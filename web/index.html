@@ -192,40 +192,112 @@
             </div>
 
             <div class="filter-controls" id="toolbar" hidden>
-              <div class="verdict-tabs" id="job-totals" role="group" aria-label="Filter by verdict"></div>
+              <div class="filter-primary-row">
+                <div class="verdict-tabs" id="job-totals" role="group" aria-label="Filter by verdict"></div>
 
-              <div class="controls-row">
-                <label class="search-wrap" for="search">
-                  <svg class="icon search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <circle cx="9" cy="9" r="5.5" />
-                    <path d="m13.5 13.5 3.5 3.5" />
-                  </svg>
-                  <input
-                    type="search"
-                    id="search"
-                    class="search-input"
-                    placeholder="Search domain or reason…"
-                    aria-label="Filter loaded results"
-                  />
-                </label>
+                <div class="controls-row">
+                  <label class="search-wrap" for="search">
+                    <svg class="icon search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="9" cy="9" r="5.5" />
+                      <path d="m13.5 13.5 3.5 3.5" />
+                    </svg>
+                    <input
+                      type="search"
+                      id="search"
+                      class="search-input"
+                      placeholder="Search domain, city, or reason…"
+                      aria-label="Filter results"
+                    />
+                  </label>
 
-                <div class="select-cluster">
-                  <select id="verdict-filter" class="select sr-sync" aria-label="Filter by verdict">
-                    <option value="">All verdicts</option>
-                    <option value="REACH_OUT">Reach out</option>
-                    <option value="MAYBE">Maybe</option>
-                    <option value="SKIP">Skip</option>
-                    <option value="SITE_DOWN">Site down</option>
-                    <option value="UNSCORED">Unscored</option>
+                  <div class="select-cluster">
+                    <select id="verdict-filter" class="select sr-sync" aria-label="Filter by verdict">
+                      <option value="">All verdicts</option>
+                      <option value="REACH_OUT">Reach out</option>
+                      <option value="MAYBE">Maybe</option>
+                      <option value="SKIP">Skip</option>
+                      <option value="SITE_DOWN">Site down</option>
+                      <option value="UNSCORED">Unscored</option>
+                    </select>
+                    <select id="sort" class="select" aria-label="Sort results">
+                      <option value="index-asc">Batch order</option>
+                      <option value="need-desc">Highest need</option>
+                      <option value="quality-asc">Worst design</option>
+                      <option value="url-asc">Address A–Z</option>
+                    </select>
+                    <button
+                      class="btn btn-secondary mobile-filters-toggle"
+                      id="job-filters-toggle"
+                      type="button"
+                      aria-expanded="false"
+                      aria-controls="job-facets-row"
+                    >
+                      Filters
+                    </button>
+                    <button class="btn btn-secondary" id="load-all" type="button" hidden>
+                      Load all
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="filter-facets-row" id="job-facets-row">
+                <div class="facets-group">
+                  <select id="region-filter" class="select" aria-label="Filter by region">
+                    <option value="">All regions</option>
                   </select>
-                  <select id="sort" class="select" aria-label="Sort results">
-                    <option value="index-asc">Batch order</option>
-                    <option value="need-desc">Highest need</option>
-                    <option value="quality-asc">Worst design</option>
-                    <option value="url-asc">Address A–Z</option>
+                  <select id="city-filter" class="select" aria-label="Filter by city">
+                    <option value="">All cities</option>
                   </select>
-                  <button class="btn btn-secondary" id="load-all" type="button" hidden>
-                    Load all
+                  <div class="rating-filter-group" role="group" aria-label="Filter by rating">
+                    <select id="score-metric" class="select" aria-label="Rating metric">
+                      <option value="design">Design (0–10)</option>
+                      <option value="visual">Visual (0–10)</option>
+                      <option value="navigation">Navigation (0–10)</option>
+                      <option value="credibility">Professional (0–10)</option>
+                      <option value="need">Need (0–1)</option>
+                    </select>
+                    <select id="score-preset" class="select" aria-label="Rating threshold">
+                      <option value="">Any score</option>
+                      <option value="lt:3">Below 3</option>
+                      <option value="lt:4">Below 4</option>
+                      <option value="lt:5">Below 5</option>
+                      <option value="lt:6">Below 6</option>
+                      <option value="lt:7">Below 7</option>
+                      <option value="gte:7">7 or higher</option>
+                      <option value="custom">Custom range…</option>
+                    </select>
+                    <div class="score-range-inputs" id="job-score-range" hidden>
+                      <input
+                        type="number"
+                        id="score-min"
+                        class="input score-num-input mono"
+                        step="0.1"
+                        min="0"
+                        max="10"
+                        inputmode="decimal"
+                        placeholder="Min"
+                        aria-label="Minimum score"
+                      />
+                      <span class="score-range-sep" aria-hidden="true">–</span>
+                      <input
+                        type="number"
+                        id="score-max"
+                        class="input score-num-input mono"
+                        step="0.1"
+                        min="0"
+                        max="10"
+                        inputmode="decimal"
+                        placeholder="Max"
+                        aria-label="Maximum score"
+                      />
+                    </div>
+                  </div>
+                </div>
+                <div class="facets-meta">
+                  <span class="filter-match-count mono" id="job-match-count"></span>
+                  <button class="text-action filter-clear-btn" id="job-clear-filters" type="button" hidden>
+                    Clear filters
                   </button>
                 </div>
               </div>
@@ -337,50 +409,122 @@
 
           <section class="control-strip" id="list-toolbar" hidden aria-label="List filters">
             <div class="filter-controls">
-              <div class="verdict-tabs" id="list-totals" role="group" aria-label="Filter list by verdict"></div>
+              <div class="filter-primary-row">
+                <div class="verdict-tabs" id="list-totals" role="group" aria-label="Filter list by verdict"></div>
 
-              <div class="controls-row">
-                <label class="search-wrap" for="list-search">
-                  <svg class="icon search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <circle cx="9" cy="9" r="5.5" />
-                    <path d="m13.5 13.5 3.5 3.5" />
-                  </svg>
-                  <input
-                    type="search"
-                    id="list-search"
-                    class="search-input"
-                    placeholder="Search domain, tag, or note…"
-                    aria-label="Filter sites in list"
-                  />
-                </label>
+                <div class="controls-row">
+                  <label class="search-wrap" for="list-search">
+                    <svg class="icon search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="9" cy="9" r="5.5" />
+                      <path d="m13.5 13.5 3.5 3.5" />
+                    </svg>
+                    <input
+                      type="search"
+                      id="list-search"
+                      class="search-input"
+                      placeholder="Search domain, city, tag, or note…"
+                      aria-label="Filter sites in list"
+                    />
+                  </label>
 
-                <div class="select-cluster">
-                  <select id="list-verdict" class="select sr-sync" aria-label="Filter by verdict">
-                    <option value="all">Every verdict</option>
-                    <option value="REACH_OUT">Reach out</option>
-                    <option value="MAYBE">Maybe</option>
-                    <option value="SKIP">Skip</option>
-                    <option value="SITE_DOWN">Site down</option>
-                    <option value="attention">Needs re-check</option>
+                  <div class="select-cluster">
+                    <select id="list-verdict" class="select sr-sync" aria-label="Filter by verdict">
+                      <option value="all">Every verdict</option>
+                      <option value="REACH_OUT">Reach out</option>
+                      <option value="MAYBE">Maybe</option>
+                      <option value="SKIP">Skip</option>
+                      <option value="SITE_DOWN">Site down</option>
+                      <option value="attention">Needs re-check</option>
+                    </select>
+                    <select id="list-status" class="select" aria-label="Filter by outreach status" hidden>
+                      <option value="all">Every status</option>
+                      <option value="new">New</option>
+                      <option value="contacted">Contacted</option>
+                      <option value="follow_up">Follow up</option>
+                      <option value="won">Won</option>
+                      <option value="no">No</option>
+                    </select>
+                    <select id="list-sort" class="select" aria-label="Sort sites">
+                      <option value="need-desc">Highest need</option>
+                      <option value="need-asc">Lowest need</option>
+                      <option value="visual-asc">Worst design</option>
+                      <option value="checked-desc">Recently checked</option>
+                      <option value="added-desc">Recently added</option>
+                      <option value="name-asc">Address A–Z</option>
+                      <option value="status">Outreach status</option>
+                    </select>
+                    <button
+                      class="btn btn-secondary mobile-filters-toggle"
+                      id="list-filters-toggle"
+                      type="button"
+                      aria-expanded="false"
+                      aria-controls="list-facets-row"
+                    >
+                      Filters
+                    </button>
+                    <button class="btn btn-secondary" id="list-select" type="button" hidden>Select</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="filter-facets-row" id="list-facets-row">
+                <div class="facets-group">
+                  <select id="list-region" class="select" aria-label="Filter by region">
+                    <option value="">All regions</option>
                   </select>
-                  <select id="list-status" class="select" aria-label="Filter by outreach status" hidden>
-                    <option value="all">Every status</option>
-                    <option value="new">New</option>
-                    <option value="contacted">Contacted</option>
-                    <option value="follow_up">Follow up</option>
-                    <option value="won">Won</option>
-                    <option value="no">No</option>
+                  <select id="list-city" class="select" aria-label="Filter by city">
+                    <option value="">All cities</option>
                   </select>
-                  <select id="list-sort" class="select" aria-label="Sort sites">
-                    <option value="need-desc">Highest need</option>
-                    <option value="need-asc">Lowest need</option>
-                    <option value="visual-asc">Worst design</option>
-                    <option value="checked-desc">Recently checked</option>
-                    <option value="added-desc">Recently added</option>
-                    <option value="name-asc">Address A–Z</option>
-                    <option value="status">Outreach status</option>
-                  </select>
-                  <button class="btn btn-secondary" id="list-select" type="button" hidden>Select</button>
+                  <div class="rating-filter-group" role="group" aria-label="Filter by rating">
+                    <select id="list-score-metric" class="select" aria-label="Rating metric">
+                      <option value="design">Design (0–10)</option>
+                      <option value="visual">Visual (0–10)</option>
+                      <option value="navigation">Navigation (0–10)</option>
+                      <option value="credibility">Professional (0–10)</option>
+                      <option value="need">Need (0–1)</option>
+                    </select>
+                    <select id="list-score-preset" class="select" aria-label="Rating threshold">
+                      <option value="">Any score</option>
+                      <option value="lt:3">Below 3</option>
+                      <option value="lt:4">Below 4</option>
+                      <option value="lt:5">Below 5</option>
+                      <option value="lt:6">Below 6</option>
+                      <option value="lt:7">Below 7</option>
+                      <option value="gte:7">7 or higher</option>
+                      <option value="custom">Custom range…</option>
+                    </select>
+                    <div class="score-range-inputs" id="list-score-range" hidden>
+                      <input
+                        type="number"
+                        id="list-score-min"
+                        class="input score-num-input mono"
+                        step="0.1"
+                        min="0"
+                        max="10"
+                        inputmode="decimal"
+                        placeholder="Min"
+                        aria-label="Minimum score"
+                      />
+                      <span class="score-range-sep" aria-hidden="true">–</span>
+                      <input
+                        type="number"
+                        id="list-score-max"
+                        class="input score-num-input mono"
+                        step="0.1"
+                        min="0"
+                        max="10"
+                        inputmode="decimal"
+                        placeholder="Max"
+                        aria-label="Maximum score"
+                      />
+                    </div>
+                  </div>
+                </div>
+                <div class="facets-meta">
+                  <span class="filter-match-count mono" id="list-match-count"></span>
+                  <button class="text-action filter-clear-btn" id="list-clear-filters" type="button" hidden>
+                    Clear filters
+                  </button>
                 </div>
               </div>
             </div>
@@ -398,6 +542,7 @@
                 <option value="no">No</option>
               </select>
               <button class="btn btn-secondary" id="bulk-apply" type="button">Set status</button>
+              <button class="btn btn-secondary" id="bulk-location" type="button">Set location</button>
               <button class="btn btn-danger-outline" id="bulk-remove" type="button">Remove</button>
               <button class="btn btn-quiet" id="bulk-cancel" type="button">Done</button>
             </div>

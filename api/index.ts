@@ -23,11 +23,14 @@ import {
   readMeta,
   readTodayUrlUsage,
   resultCount,
+  saveJobLocationHints,
   verifyCallback,
   type JobConfig,
   type JobView,
   type PauseReason,
 } from "./_lib/jobs.js";
+import { parseFilterQuery } from "./_lib/filters.js";
+import { normalizeLocationHint } from "./_lib/location.js";
 import {
   cancelJob,
   maybeKickJob,
@@ -41,6 +44,7 @@ import {
   MAX_BULK_KEYS,
   MAX_DETAIL_KEYS,
   MAX_REPORT_IMPORTS,
+  enrichSummaryLocation,
   getListStore,
   isValidListId,
   listSettings,
@@ -58,7 +62,7 @@ import { analyzeUrl, failedReport, type AnalyzeDeps } from "./_lib/pipeline.js";
 import { hasRedis } from "./_lib/redis.js";
 import { baseReport, VERDICT_ORDER, verdictTotals } from "./_lib/report.js";
 import { getRuntime, type Runtime } from "./_lib/runtime.js";
-import type { Report } from "./_lib/types.js";
+import type { LocationHint, Report } from "./_lib/types.js";
 import { normalizeUrl } from "./_lib/urls.js";
 
 const MAX_BODY_URLS = 10;
@@ -408,6 +412,7 @@ async function handleAnalyze(request: Request): Promise<Response> {
 interface JobRequest {
   urls: string[];
   fresh: boolean;
+  locations: Record<string, LocationHint>;
 }
 
 function parseJobBody(body: unknown): JobRequest | { error: string } {
@@ -430,7 +435,17 @@ function parseJobBody(body: unknown): JobRequest | { error: string } {
   if (record.fresh !== undefined && typeof record.fresh !== "boolean") {
     return { error: "'fresh' must be true or false." };
   }
-  return { urls: urls.map((u) => u.trim()), fresh: record.fresh === true };
+  const locations: Record<string, LocationHint> = {};
+  if (record.locations !== undefined && record.locations !== null) {
+    if (typeof record.locations !== "object" || Array.isArray(record.locations)) {
+      return { error: "'locations' must be an object mapping URLs to location hints." };
+    }
+    for (const [rawKey, rawVal] of Object.entries(record.locations as Record<string, unknown>)) {
+      const hint = normalizeLocationHint(rawVal);
+      if (hint) locations[rawKey.trim()] = hint;
+    }
+  }
+  return { urls: urls.map((u) => u.trim()), fresh: record.fresh === true, locations };
 }
 
 function clientIp(request: Request): string {
@@ -546,12 +561,14 @@ async function handleCreateJob(request: Request): Promise<Response> {
   const urls: string[] = [];
   const seen = new Set<string>();
   const rejected: string[] = [];
+  const rawByNormalized = new Map<string, string>();
   for (const raw of parsed.urls) {
     try {
       const normalized = normalizeUrl(raw);
       if (!seen.has(normalized)) {
         seen.add(normalized);
         urls.push(normalized);
+        rawByNormalized.set(normalized, raw);
       }
     } catch (err) {
       if (err instanceof InvalidUrlError) rejected.push(raw);
@@ -566,6 +583,27 @@ async function handleCreateJob(request: Request): Promise<Response> {
     });
   }
   if (urls.length === 0) return failure("No usable URLs given.", 400);
+
+  // Map optional CSV location hints (keyed by raw or normalized URL) onto deduplicated indices.
+  const hintsByIndex: Record<string, LocationHint> = {};
+  if (Object.keys(parsed.locations).length > 0) {
+    const normalizedHintMap = new Map<string, LocationHint>();
+    for (const [key, hint] of Object.entries(parsed.locations)) {
+      normalizedHintMap.set(key.toLowerCase(), hint);
+      try {
+        normalizedHintMap.set(normalizeUrl(key).toLowerCase(), hint);
+      } catch {
+        // Ignore unparseable hint keys.
+      }
+    }
+    urls.forEach((normalized, index) => {
+      const raw = rawByNormalized.get(normalized);
+      const hit =
+        normalizedHintMap.get(normalized.toLowerCase()) ??
+        (raw ? normalizedHintMap.get(raw.toLowerCase()) : undefined);
+      if (hit) hintsByIndex[String(index)] = hit;
+    });
+  }
 
   let quota;
   try {
@@ -604,6 +642,9 @@ async function handleCreateJob(request: Request): Promise<Response> {
   let job: JobView;
   try {
     const meta = await createJob(urls, parsed.fresh, config);
+    if (Object.keys(hintsByIndex).length > 0) {
+      await saveJobLocationHints(meta.id, hintsByIndex, config.ttlSeconds);
+    }
     // Remember the batch for the "Add batch" picker on the lists page. This is
     // only metadata: the batch itself is never added to a list automatically.
     try {
@@ -937,6 +978,7 @@ async function handleJobResults(request: Request, jobId: string): Promise<Respon
     const rawOffset = url.searchParams.get("offset");
     const rawLimit = url.searchParams.get("limit");
     const rawVerdict = (url.searchParams.get("verdict") ?? "").trim();
+    const rawFacets = (url.searchParams.get("facets") ?? "").trim().toLowerCase();
 
     const offset = rawOffset === null ? 0 : Number(rawOffset);
     const limit = rawLimit === null ? 50 : Number(rawLimit);
@@ -950,10 +992,17 @@ async function handleJobResults(request: Request, jobId: string): Promise<Respon
       return failure(`Unknown verdict filter '${rawVerdict}'.`, 400);
     }
 
+    const parsedFilters = parseFilterQuery(url.searchParams);
+    if (parsedFilters.error) {
+      return failure(parsedFilters.error, 400);
+    }
+
     const page = await readJobResultsPage(jobId, {
       offset: Math.trunc(offset),
       limit: Math.trunc(limit),
       verdict: rawVerdict || null,
+      filters: parsedFilters.filters,
+      includeFacets: rawFacets === "1" || rawFacets === "true",
     });
     return json({ ok: true, ...page });
   } catch (err) {
@@ -1169,7 +1218,7 @@ async function handleReadList(request: Request, listId: string): Promise<Respons
   try {
     await ctx.store.checkRate("read", clientIp(request));
     const meta = await visibleList(ctx, listId);
-    const summaries = await ctx.store.readSummaries(listId);
+    const summaries = (await ctx.store.readSummaries(listId)).map(enrichSummaryLocation);
     const batches = ctx.access.owner ? await ctx.store.readBatches(listId) : null;
     return json({
       ok: true,
@@ -1270,6 +1319,10 @@ async function handleUpdateSite(
       status: body.status,
       notes: body.notes,
       tags: body.tags,
+      city: body.city,
+      region: body.region,
+      postalCode: body.postalCode ?? body.postal_code,
+      country: body.country,
     });
     return json({ ok: true, owner: true, site: summary });
   } catch (err) {
@@ -1332,7 +1385,16 @@ async function handleListBulk(request: Request, listId: string): Promise<Respons
       const changed = await ctx.store.setStatusMany(listId, keys, status);
       return json({ ok: true, changed, skipped: keys.length - changed });
     }
-    throw new ListError('Action must be "status" or "remove".', 400);
+    if (body.action === "location") {
+      const changed = await ctx.store.setLocationMany(listId, keys, {
+        city: body.city,
+        region: body.region,
+        postalCode: body.postalCode ?? body.postal_code,
+        country: body.country,
+      });
+      return json({ ok: true, changed, skipped: keys.length - changed });
+    }
+    throw new ListError('Action must be "status", "location" or "remove".', 400);
   } catch (err) {
     return listFailure(err);
   }
@@ -1380,7 +1442,11 @@ async function handleListCsv(request: Request, listId: string): Promise<Response
   try {
     await ctx.store.checkRate("read", clientIp(request));
     const meta = await visibleList(ctx, listId);
-    const csv = await ctx.store.csv(listId);
+    const parsedFilters = parseFilterQuery(new URL(request.url).searchParams);
+    if (parsedFilters.error) {
+      throw new ListError(parsedFilters.error, 400);
+    }
+    const csv = await ctx.store.csv(listId, parsedFilters.filters);
     return new Response(csv, {
       status: 200,
       headers: {
@@ -1636,7 +1702,8 @@ export default {
           "POST /v1/jobs": "Queue 1-1,000 websites and collect the reports later.",
           "GET /v1/jobs/:id": "Light progress and counters for one batch.",
           "DELETE /v1/jobs/:id": "Permanently delete a batch and its reports.",
-          "GET /v1/jobs/:id/results": "Paginated compact summaries (?offset&limit&verdict).",
+          "GET /v1/jobs/:id/results":
+            "Paginated compact summaries (?offset&limit&verdict&region&city&scoreMetric&minScore&maxScore&scoreMaxOp&q&facets).",
           "GET /v1/jobs/:id/results/:index": "One full report by index.",
           "POST /v1/jobs/:id/pause": "Pause a running or waiting batch.",
           "POST /v1/jobs/:id/resume": "Resume a paused batch.",
@@ -1650,8 +1717,8 @@ export default {
           "POST /v1/lists/reports": "Import reports from a CLI report.json.",
           "GET /v1/lists/:id": "One list with a summary row per site.",
           "GET /v1/lists/:id/sites/:key": "One site: summary, report, run history.",
-          "PATCH /v1/lists/:id/sites/:key": "Set outreach status, notes and tags.",
-          "GET /v1/lists/:id/export.csv": "Download the list as CSV.",
+          "PATCH /v1/lists/:id/sites/:key": "Set outreach status, notes, tags and location.",
+          "GET /v1/lists/:id/export.csv": "Download the list (or filtered subset) as CSV.",
           "GET /health": "Key, credit, project budget and queue status.",
         },
       });

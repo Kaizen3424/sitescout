@@ -9,6 +9,7 @@ from typing import Any, Optional
 from urllib.parse import urljoin, urlparse
 
 from capture import Capture
+from location import empty_location, extract_location_from_html
 
 _ATTR_RE = re.compile(r"""([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""")
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
@@ -79,8 +80,11 @@ def analyze_html(cap: Capture) -> dict:
     now_year = datetime.now(timezone.utc).year
     result: dict[str, Any] = {"available": len(html) >= 300, "flags": [], "checks": [],
                               "platform": None, "generator": None, "copyright_year": None,
-                              "contact": {}}
+                              "contact": {}, "location": empty_location()}
     if not result["available"]:
+        result["location"] = extract_location_from_html(
+            html, input_url=cap.url, final_url=cap.final_url, title=cap.title, site_name=cap.site_name,
+        )
         result["note"] = "HTML too short to analyse (JS-only page or blocked?)"
         return result
 
@@ -213,4 +217,12 @@ def analyze_html(cap: Capture) -> dict:
         best = f"{k} {v}"
     contact["best"] = best
     result["contact"] = contact
+    result["location"] = extract_location_from_html(
+        html,
+        input_url=cap.url,
+        final_url=cap.final_url,
+        title=cap.title,
+        site_name=cap.site_name,
+        phones=contact["phones"],
+    )
     return result

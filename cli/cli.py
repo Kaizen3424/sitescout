@@ -21,6 +21,7 @@ from config import Config, load_config, load_dotenv
 from decisions import DecisionError, run_decisions
 from errors import FatalAPIError, InvalidURL, SiteScoutError
 from htmlchecks import analyze_html, guess_business_name
+from location import has_location, infer_location_from_metadata
 from reporting import (_base_report, public_report, render_one_line, render_rank,
                        render_report, save_reports)
 from scoring import evaluate, outreach_opening
@@ -51,6 +52,9 @@ def analyze(url_in: str, cfg: Config, session: requests.Session, fresh: bool = F
         else:
             report["reasons"].append(f"Capture failed: {exc}")
         report["capture_error"] = {"kind": exc.kind, "message": str(exc)}
+        fallback_loc = infer_location_from_metadata(input_url=url)
+        if has_location(fallback_loc):
+            report["location"] = fallback_loc
         return report
 
     report.update(final_url=cap.final_url, from_cache=cap.from_cache,
@@ -58,6 +62,8 @@ def analyze(url_in: str, cfg: Config, session: requests.Session, fresh: bool = F
     signals = analyze_html(cap)
     report["signals"] = signals
     report["contact"] = signals.get("contact", {})
+    if "location" in signals:
+        report["location"] = signals["location"]
 
     try:
         model_out = run_decisions(session, cfg, cap.frames, fresh=fresh)

@@ -13,6 +13,7 @@ import {
   loadJobConfig,
   markWaiting,
   publishChunk,
+  readJobLocationHint,
   readJobUrl,
   readMeta,
   releaseClaim,
@@ -111,14 +112,15 @@ export async function processJobItem(
 
   try {
     const deadline = Date.now() + deps.settings.requestDeadlineMs;
+    const locationHint = meta.hasHints ? await readJobLocationHint(jobId, index) : null;
     let report: Report;
     try {
-      report = await analyzeUrl(url, deps, { fresh: meta.fresh, deadline });
+      report = await analyzeUrl(url, deps, { fresh: meta.fresh, deadline, locationHint });
     } catch (err) {
       if (err instanceof QuotaDeferredError) {
         return await deferLegacy(jobId, index, url, err, deps, meta, config);
       }
-      report = failedReport(url, err);
+      report = failedReport(url, err, locationHint);
       console.warn(`job ${jobId} item ${index} failed: ${err instanceof Error ? err.message : String(err)}`);
     }
 
@@ -336,12 +338,16 @@ export async function runChunk(
 
           processed += 1;
           const itemDeadline = Math.min(chunkDeadline - 5_000, nowFn() + MAX_ITEM_DEADLINE_MS);
+          const locationHint = jobMeta.hasHints
+            ? await readJobLocationHint(jobMeta.id, claim.index).catch(() => null)
+            : null;
 
           try {
             const report = await analyze(claim.url, deps, {
               fresh: jobMeta.fresh,
               deadline: itemDeadline,
               whenExhausted: "fail",
+              locationHint,
             });
             const res = await saveReport(jobMeta.id, claim.index, report, config);
             if (res.saved) saved += 1;
@@ -408,7 +414,7 @@ export async function runChunk(
             }
 
             // Per-site failure (or single huge page timeout): record failedReport and keep moving.
-            const report = failedReport(claim.url, err);
+            const report = failedReport(claim.url, err, locationHint);
             const res = await saveReport(jobMeta.id, claim.index, report, config);
             if (res.saved) saved += 1;
           }

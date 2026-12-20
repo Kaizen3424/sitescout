@@ -60,6 +60,32 @@ export interface ContactInfo {
   best?: string | null;
 }
 
+export type LocationSource =
+  | "manual"
+  | "csv"
+  | "jsonld"
+  | "microdata"
+  | "postcode"
+  | "text"
+  | "url"
+  | "phone"
+  | null;
+
+export interface LocationInfo {
+  city: string | null;
+  region: string | null;
+  postal_code: string | null;
+  country: string | null;
+  source: LocationSource;
+}
+
+export interface LocationHint {
+  city?: string;
+  region?: string;
+  postal_code?: string;
+  country?: string;
+}
+
 export interface HtmlSignals {
   available: boolean;
   flags: HtmlFlag[];
@@ -68,6 +94,7 @@ export interface HtmlSignals {
   generator: string | null;
   copyright_year: number | null;
   contact: ContactInfo;
+  location?: LocationInfo;
   note?: string;
 }
 
